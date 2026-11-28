@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / frontend build
+node_modules/
+dist/
+
+# Local data (keep the directory)
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+!data/.gitkeep
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Generated Excel exports (any exports/ dir, plus stray workbooks in data/)
+exports/
+data/*.xlsx
