@@ -28,10 +28,11 @@ Domain model, enum values and Excel columns follow `docs/DATABASE.md` (§2 enums
 | Collection | Id | Notes |
 |---|---|---|
 | `companies` | Registrable domain of the official website, lowercase, no `www.` (e.g. `avendus.com`). Without a domain: `slug(normalized_name)` (e.g. `avendus-capital`). | Domain ids always contain a dot, name ids never do. Before minting, match existing docs by `domain`, then by `normalized_name` (DATABASE.md §4.4). Once created, an id never changes: a company first stored by name keeps its name id and gets `domain` filled in later. Job boards, ATS and social domains (DATABASE.md §4.2 list) never count as a company domain. |
-| `contacts` | `li-` + LinkedIn slug (lowercase; for old `pub/` slugs replace `/` with `~`). Without LinkedIn: `{company_id}__{slug(normalized full name)}`. | Match by `linkedin_slug` first, then same `company_id` + `normalized_name`. A contact first stored without LinkedIn keeps its id when a slug is found later. |
+| `contacts` | `li-` + LinkedIn slug (lowercase, percent-encoded, with `%` written as `~`; for old `pub/` slugs replace `/` with `~`). Without LinkedIn: `{company_id}__{slug(normalized full name)}`. An imported connection with no profile URL: `conn__{slug(normalized company name) or "no-company"}__{slug(full name)}`. | Match by `linkedin_slug` first, then same `company_id` + `normalized_name`. A contact first stored without LinkedIn keeps its id when a slug is found later. |
 | `opportunities` | `{company_id}__{slug(normalized_title)}` | `normalized_title` per DATABASE.md §4.1 (years removed, "internship" to "intern"). |
 | `outreach` | `{contact_id}__{kind}` with `kind` = `initial`, `follow_up_1` or `follow_up_2` | Created by the page only. |
-| `queue` | Page: `q-{base36 ms}-{4 random}`. Worker suggestions: `sug-{company_id}`. Worker re-checks: `m-{company_id}`. | |
+| `queue` | Page: `q-{base36 ms}-{4 random}`. Worker suggestions: `sug-{company_id}`. Worker re-checks: `m-{company_id}`. Companies picked from connections: `c-{slug(normalized company name)}`. | |
+| `imports` | `imp-{base36 ms}` | One per LinkedIn connections import. |
 | `history` | `h-{queue_id}-{attempt}` | One per research attempt. |
 | `activity` | `run-{YYYYMMDD}T{HHMM}Z` | One per worker run. |
 | `config` | `config/profile`, `config/worker` | Two fixed docs. |
@@ -83,7 +84,8 @@ Domain model, enum values and Excel columns follow `docs/DATABASE.md` (§2 enums
 
 | Field | Type | Notes / Excel column |
 |---|---|---|
-| `company_id` | string | Company (name looked up) |
+| `company_id` | string / null | Company (name looked up). `null` for an imported connection whose company isn't on the desk yet; the worker links it later. |
+| `company_name` | string / null | Company as written in the LinkedIn export; used for display and linking when `company_id` is null |
 | `full_name` / `normalized_name` | string | Full Name. The name must appear in a cited source. |
 | `designation` | string / null | Designation |
 | `department` | string / null | Department |
@@ -110,6 +112,15 @@ Domain model, enum values and Excel columns follow `docs/DATABASE.md` (§2 enums
 | `is_submitted_input` | bool | The user submitted this person |
 | `source_url` | url | Source URL: primary evidence of the role |
 | `maintenance_flag` / `flagged_at` | string / timestamp | Set by the daily maintenance pass, e.g. "Top-3 contact not yet approached" |
+| `is_connection` | bool | The student's 1st-degree LinkedIn connection, imported from their own LinkedIn data export |
+| `connected_on` | date / null | "Connected On" from the export |
+| `connection_imported_at` / `import_batch_id` | timestamp / string | Import metadata (`imports/{import_batch_id}`) |
+| `import_fields` | string[] | Fields whose values came from the export (`full_name`, `designation`, `company_name`, `linkedin_url`, `professional_email`, `connected_on`) |
+| `email_origin` | `"linkedin_export"` / null | The email came from the export. Always stored with `email_status: "public_unverified"` and `email_evidence: "Shared by this connection in your LinkedIn data export"`; never `verified`. |
+| `source_type` / `source_label` | string | Imported connections: `"user_input"` and "Your LinkedIn connections export (imported YYYY-MM-DD)" |
+| `relevance_provisional` | bool | The score is a local keyword guess from title and company (explanation "Provisional, from job title only") |
+| `relevance_match` | string | Which keyword rule matched, e.g. "Deal or investment role" |
+| `relevance_scored_by` | `"claude-page"` / null | Set when the user refined the score with "Score with Claude" (title and company only) |
 | `source_urls`, `sources`, `last_verified` | | Provenance |
 | `notes` | string / null | User-owned |
 | `locked_fields`, `created_at`, `updated_at` | | |
@@ -174,7 +185,7 @@ The page shows a "stale" chip when `status = currently_open` and `last_verified`
 | `input_type` | enum | DATABASE.md `InputType`, rule-classified by the page |
 | `classification` | object | `{confidence: high|medium|low, candidates: [], company_hint, person_hint, role_hint, url}` |
 | `mode` | enum | `target` or `discovery` |
-| `origin` | enum | `user`, `suggested` (worker suggestion), `rerun` (user re-research), `maintenance` |
+| `origin` | enum | `user`, `suggested` (worker suggestion), `rerun` (user re-research), `maintenance`, `connections` (a company the user picked from their connections; created as `suggested`) |
 | `status` | enum | `suggested` (worker suggestion, not auto-researched), `queued`, `running`, `done`, `failed`, `dismissed` |
 | `step` | enum | DATABASE.md `JobStep` (`queued`, `classify`, `research_company`, ..., `finalize`) |
 | `progress` | int 0-100 | |
@@ -193,6 +204,10 @@ The page shows a "stale" chip when `status = currently_open` and `last_verified`
 ## `history/{id}` (Research History sheet)
 
 `queue_id`, `run_id`, `attempt`, `input_text`, `input_type`, `researched_at` (Research Date), `status` (`succeeded` = Completed, `partial` = Completed with warnings, `failed`, `cancelled`), `summary` (Research Summary), `error_message`, `pending_tasks[]` (Pending Tasks), `warnings[]`, `companies` / `contacts` / `opportunities` as `[{id, label, action}]` with `action` = `created`, `updated` or `unchanged` (Companies Discovered, Contacts Discovered as "Full Name (Company)", Opportunities Found as "Title — Company"), `searches_used`, `fetches_used`.
+
+## `imports/{id}` (LinkedIn connections imports, page only)
+
+`file_name`, `mode` (`relevant` or `all`), `rows_in_file`, `rows_relevant`, `rows_selected`, `rows_done`, `rows_written`, `rows_skipped`, `status` (`running`, `done`, `cancelled`, `stopped`), `started_at`, `finished_at`, `updated_at`. The CSV itself is read in the browser and never stored or uploaded; only the selected rows become `contacts`. Re-running an import skips contacts that already exist unless it adds a missing field.
 
 ## `activity/{id}`
 
