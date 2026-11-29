@@ -215,9 +215,9 @@ def normalize_url(url: str | None) -> str | None:
                    if k.lower() not in TRACKING_PARAMS]
 
     if host == "linkedin.com" or host.endswith(".linkedin.com"):
-        m = re.match(r"^/(?:in|pub)/([^/?#]+)", path)
-        if m:
-            return f"https://linkedin.com/in/{unquote(m.group(1)).lower()}"
+        slug = _profile_slug_from_path(path)
+        if slug:
+            return _linkedin_profile_url(slug, "https://linkedin.com")
         m = re.match(r"^/jobs/view/(?:[^/?#]*-)?(\d{6,})", path)
         if m:
             return f"https://linkedin.com/jobs/view/{m.group(1)}"
@@ -233,8 +233,28 @@ def normalize_url(url: str | None) -> str | None:
     return urlunsplit((scheme, netloc, path, query, ""))
 
 
+def _profile_slug_from_path(path: str) -> str | None:
+    """`/in/<slug>` -> `<slug>`. Old-style `/pub/<name>/<a>/<b>/<c>` keeps its whole identity (`pub/<name>/<a>/<b>/<c>`),
+    so namesakes that only differ in the id segments stay apart. `/pub/dir/...` is a directory search, not a profile."""
+    m = re.match(r"^/in/([^/?#]+)", path or "")
+    if m:
+        return unquote(m.group(1)).strip().lower() or None
+    m = re.match(r"^/pub/([^/?#]+)((?:/[^/?#]+)*)", path or "")
+    if m:
+        name = unquote(m.group(1)).strip().lower()
+        if not name or name == "dir":
+            return None
+        ids = [unquote(p).strip().lower() for p in m.group(2).split("/") if p.strip()]
+        return "/".join(["pub", name, *ids])
+    return None
+
+
+def _linkedin_profile_url(slug: str, origin: str) -> str:
+    return f"{origin}/{slug}" if slug.startswith("pub/") else f"{origin}/in/{slug}"
+
+
 def linkedin_profile_slug(url: str | None) -> str | None:
-    """Slug of a linkedin.com/in/<slug> URL, lowercased; None otherwise."""
+    """Slug of a linkedin.com/in/<slug> URL (or `pub/<name>/<ids>` for old /pub/ URLs), lowercased; None otherwise."""
     if not url:
         return None
     s = url.strip()
@@ -247,15 +267,11 @@ def linkedin_profile_slug(url: str | None) -> str | None:
     host = (parts.hostname or "").lower()
     if not (host == "linkedin.com" or host.endswith(".linkedin.com")):
         return None
-    m = re.match(r"^/(?:in|pub)/([^/?#]+)", parts.path or "")
-    if not m:
-        return None
-    slug = unquote(m.group(1)).strip().lower()
-    return slug or None
+    return _profile_slug_from_path(parts.path or "")
 
 
 def canonical_linkedin_profile_url(slug: str) -> str:
-    return f"https://www.linkedin.com/in/{slug}"
+    return _linkedin_profile_url(slug, "https://www.linkedin.com")
 
 
 _GENERIC_LISTING = ("/careers", "/jobs", "/openings", "/internships", "/opportunities", "/join-us", "/students",

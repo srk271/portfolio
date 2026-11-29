@@ -61,7 +61,9 @@ def test_contact_match_rules(db):
     co1, co2 = _company(db, "One", "one.test"), _company(db, "Two", "two.test")
     p = _contact(db, co1, "Priya Mehta", "priya-mehta-1")
     q = _contact(db, co1, "Rahul Shah")
-    assert match_contact(db, company_id=co2.id, slug="priya-mehta-1", normalized_name="x") is p  # any company
+    # another company: the slug only matches when the name matches too (the person moved jobs)
+    assert match_contact(db, company_id=co2.id, slug="priya-mehta-1", normalized_name="priya mehta") is p
+    assert match_contact(db, company_id=co2.id, slug="priya-mehta-1", normalized_name="x") is None
     assert match_contact(db, company_id=co1.id, slug=None, normalized_name="rahul shah") is q
     assert match_contact(db, company_id=co1.id, slug="rahul-shah-9", normalized_name="rahul shah") is q
     # same name, different slugs -> separate people

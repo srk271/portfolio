@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Start the Internship Research Portal: one uvicorn process serving the API (/api) and the built SPA (/).
+# Listens on 127.0.0.1:8000 by default. To expose it on your network, set HOST (e.g. HOST=0.0.0.0) together with
+# PORTAL_PASSWORD; without a password the app refuses a non-loopback address unless ALLOW_INSECURE_LAN=1.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,6 +16,11 @@ if [ -f "$ROOT/.env" ]; then
   . "$ROOT/.env"
   set +a
 fi
+
+# Bind address and port (overridable from the environment or .env).
+HOST="${HOST:-127.0.0.1}"
+PORT="${PORT:-8000}"
+export HOST PORT
 
 # Python virtualenv + dependencies.
 if [ ! -x "$VENV/bin/python" ]; then
@@ -38,4 +45,5 @@ fi
 
 mkdir -p "$ROOT/data"
 cd "$BACKEND"
-exec "$VENV/bin/uvicorn" app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1
+# app.serve checks the bind address (refuses a LAN bind without PORTAL_PASSWORD), then runs uvicorn with 1 worker.
+exec "$VENV/bin/python" -m app.serve

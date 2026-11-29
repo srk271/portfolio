@@ -20,9 +20,19 @@ _BROKER_DOMAINS = (
 )
 _FETCH_EXTRA = "linkedin.com,lnkd.in,glassdoor.com,glassdoor.co.in"
 
+# Always blocked, whatever the env lists say (F7: LinkedIn is never fetched; contact-data brokers are never used).
+ALWAYS_SEARCH_BLOCKED = tuple(_BROKER_DOMAINS.split(","))
+ALWAYS_FETCH_BLOCKED = ALWAYS_SEARCH_BLOCKED + ("linkedin.com", "www.linkedin.com", "lnkd.in")
+
 
 def _split(value: str) -> list[str]:
     return [v.strip().lower() for v in (value or "").split(",") if v.strip()]
+
+
+def _union(primary: list[str], extra: tuple[str, ...]) -> list[str]:
+    out = list(dict.fromkeys(primary))
+    out += [d for d in extra if d not in out]
+    return out
 
 
 class Settings(BaseSettings):
@@ -70,6 +80,8 @@ class Settings(BaseSettings):
     worker_concurrency: int = 1
     worker_poll_seconds: float = 2.0
     job_max_attempts: int = 2
+    # A running job whose heartbeat is older than this is re-queued/failed by the worker's sweep (0 = no sweep).
+    job_stale_after_seconds: int = 1800
 
     # --- Storage / app -------------------------------------------------------------------
     database_url: str = ""
@@ -84,6 +96,11 @@ class Settings(BaseSettings):
     cors_origins: str = ""
     log_level: str = "INFO"
     data_dir: str = ""
+    # Bind address used by start.sh / `python -m app.serve`. A non-loopback address requires PORTAL_PASSWORD
+    # unless ALLOW_INSECURE_LAN=1 is set explicitly.
+    host: str = "127.0.0.1"
+    port: int = 8000
+    allow_insecure_lan: bool = False
 
     # --- Derived values -------------------------------------------------------------------
     @property
@@ -96,11 +113,11 @@ class Settings(BaseSettings):
 
     @property
     def search_blocked_domain_list(self) -> list[str]:
-        return _split(self.research_search_blocked_domains)
+        return _union(_split(self.research_search_blocked_domains), ALWAYS_SEARCH_BLOCKED)
 
     @property
     def fetch_blocked_domain_list(self) -> list[str]:
-        return _split(self.research_fetch_blocked_domains)
+        return _union(_split(self.research_fetch_blocked_domains), ALWAYS_FETCH_BLOCKED)
 
     @property
     def cors_origin_list(self) -> list[str]:

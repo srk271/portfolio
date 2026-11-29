@@ -19,7 +19,7 @@ from app.models import ResearchJob, ResearchJobEvent
 from app.models.enums import EventLevel, JobStep
 from app.research.errors import ApiCallFailed, BudgetExhausted, JobCancelled, WorkerStopping
 from app.research.ledger import attr, iter_blocks
-from app.research.pricing import estimate_cost
+from app.research.pricing import estimate_cost, is_priced
 from app.services.normalize import truncate
 
 log = logging.getLogger("app.research.context")
@@ -60,7 +60,7 @@ class JobContext:
         self.budget_code: str | None = None
         self.usage = defaultdict(int)
         self.cost = 0.0
-        self.cost_unknown = False
+        self.unpriced_models: set[str] = set()
         self.main_model: str | None = None
         self.stage_tool_counts: dict[str, int] = defaultdict(int)
         self.stage_stream_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"web_search": 0, "web_fetch": 0})
@@ -138,19 +138,18 @@ class JobContext:
             self.stage_usage[stage]["searches"] += int(vals["web_search_requests"])
             self.stage_usage[stage]["fetches"] += int(vals["web_fetch_requests"])
         model = attr(resp, "model")
-        cost = estimate_cost(model, vals["input_tokens"], vals["output_tokens"], vals["cache_creation_input_tokens"],
-                             vals["cache_read_input_tokens"], vals["web_search_requests"])
-        if cost is None:
-            if not self.cost_unknown:
-                self.warn(f"No price known for model {model}; estimated cost is unavailable")
-            self.cost_unknown = True
-        else:
-            self.cost += cost
+        if not is_priced(model) and str(model) not in self.unpriced_models:
+            self.unpriced_models.add(str(model))
+            log.warning("No price known for model %s (job %s); estimating at the highest known rate", model,
+                        self.job_id)
+            self.warn(f"No price known for model {model}; cost estimated at the highest known rate")
+        # Always summed: one unpriced call must never null the job's cost (that would disable the daily cap).
+        self.cost += estimate_cost(model, vals["input_tokens"], vals["output_tokens"],
+                                   vals["cache_creation_input_tokens"], vals["cache_read_input_tokens"],
+                                   vals["web_search_requests"])
         self.persist_usage()
 
-    def estimated_cost(self) -> Decimal | None:
-        if self.cost_unknown:
-            return None
+    def estimated_cost(self) -> Decimal:
         return Decimal(str(round(self.cost, 4)))
 
     def persist_usage(self) -> None:

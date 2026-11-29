@@ -7,12 +7,13 @@ whatever the model wrote.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from urllib.parse import urlsplit
 
 from app.config import Settings
-from app.models.enums import OpportunityStatus, SourceType, VerificationStatus
+from app.models.enums import HiringStatus, OpportunityStatus, RoleFamily, SourceType, VerificationStatus
 from app.research.ledger import LedgerEntry, SourceLedger
 from app.research.schemas import CompanyExtraction, CompanyX, OpportunityX, PeopleExtraction, PersonX
 from app.research.source_types import classify_source
@@ -35,6 +36,26 @@ from app.services.scoring import clamp_score, opportunity_score
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 PATTERN_RE = re.compile(r"^((?:\{first\}|\{last\}|\{f\}|\{l\}|[._-])+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$")
+# Whole email addresses inside free text: the local part may not continue to the left, and the domain may not
+# continue to the right (so "a.sharma@acme.com.au" is never read as "a.sharma@acme.com", nor "rverma@" as "verma@").
+_EMAIL_LEFT = r"(?<![A-Za-z0-9._%+\-])"
+_EMAIL_RIGHT = r"(?![A-Za-z0-9\-]|\.[A-Za-z0-9])"
+EMAIL_FIND_RE = re.compile(_EMAIL_LEFT + r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+                           + _EMAIL_RIGHT)
+FREE_MAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "rocketmail.com",
+    "outlook.com", "outlook.in", "hotmail.com", "hotmail.co.in", "live.com", "live.in", "msn.com", "icloud.com",
+    "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "rediffmail.com", "rediff.com",
+    "zoho.com", "zohomail.com", "zohomail.in", "gmx.com", "gmx.net", "mail.com", "yandex.com", "yandex.ru",
+    "tutanota.com", "tuta.io", "hey.com", "fastmail.com", "inbox.com", "sify.com",
+})
+# Country calling codes that may differ between the model's number and the page (longest first). Only stripped when
+# the number carries an explicit international prefix (+ or 00).
+_COUNTRY_CODES = ("971", "966", "974", "852", "353", "91", "44", "65", "61", "49", "33", "81", "86", "41", "31",
+                  "60", "62", "1")
+PHONE_FIND_RE = re.compile(r"(?<![\d+])(?:\+|00)?\d[\d \t\u00a0\u2009\u202f().\-\u2010-\u2013/]{5,}\d(?!\d)")
+_DATE_CAND_RE = re.compile(r"(?<![\d+])(\d{1,4})([-/.])(\d{1,2})\2(\d{2,4})(?!\d)")
+NAME_WINDOW = 3  # first and last name may be at most this many words apart (middle names, initials)
 
 COMPANY_LENGTHS = {"name": 255, "website": 500, "linkedin_url": 500, "industry": 255, "company_size": 100,
                    "headquarters": 255, "careers_url": 1000}
@@ -53,6 +74,7 @@ class VContext:
     input_url: str | None = None
     warnings: list[str] = field(default_factory=list)
     pending: list[str] = field(default_factory=list)
+    cache: dict = field(default_factory=dict, repr=False)
 
     def warn(self, msg: str) -> None:
         if msg not in self.warnings:
@@ -142,7 +164,11 @@ def valid_ids(ids: list[str], v: VContext, *, allow_user_input: bool = False) ->
 
 def _snippet(e: LedgerEntry, needle: str | None = None) -> str:
     if needle and e.text:
-        idx = e.text.lower().find(needle.lower())
+        if "@" in needle:
+            m = re.compile(_EMAIL_LEFT + re.escape(needle) + _EMAIL_RIGHT, re.I).search(e.text)
+            idx = m.start() if m else -1
+        else:
+            idx = e.text.lower().find(needle.lower())
         if idx >= 0:
             start = max(0, e.text.rfind("\n", 0, idx) + 1)
             stop = e.text.find("\n", idx)
@@ -153,16 +179,129 @@ def _snippet(e: LedgerEntry, needle: str | None = None) -> str:
     return (e.title or "")[:500]
 
 
-def _find_verbatim(needle: str, ids: list[str], v: VContext) -> LedgerEntry | None:
-    n = needle.lower()
+def emails_in(text: str | None) -> set[str]:
+    """Every complete email address in free text, lowercased."""
+    return {m.group(0).lower() for m in EMAIL_FIND_RE.finditer(text or "")}
+
+
+def _entry_emails(e: LedgerEntry, v: VContext) -> set[str]:
+    key = ("emails", e.id)
+    if key not in v.cache:
+        v.cache[key] = emails_in(e.readable())
+    return v.cache[key]
+
+
+def _find_email(address: str, ids: list[str], v: VContext) -> LedgerEntry | None:
+    """Exact (case-insensitive) match of a whole address extracted from the evidence, never a substring (F3/V8)."""
+    a = address.strip().lower()
     for sid in ids:
         e = v.ledger.get(sid)
-        if e is not None and n in e.readable().lower():
+        if e is not None and a in _entry_emails(e, v):
             return e
     for e in v.ledger.entries:
-        if n in e.readable().lower():
+        if not e.is_user_input_only and a in _entry_emails(e, v):
             return e
     return None
+
+
+# --- names and titles in evidence text ------------------------------------------------------------------------
+
+_WORD_RE = re.compile(r"[a-z]+(?:['\u2019\-][a-z]+)*")
+
+
+def _fold(s: str | None) -> str:
+    folded = "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c)).lower()
+    return re.sub(r"(?<=[a-z])&(?=[a-z])", "", folded)  # "M&A" -> "ma", "R&D" -> "rd"
+
+
+def _word_positions(text: str | None) -> dict[str, list[int]]:
+    """Word -> positions. Hyphenated/apostrophe words are indexed joined ("ver-ma" -> "verma") and by part."""
+    pos: dict[str, list[int]] = {}
+    for i, m in enumerate(_WORD_RE.finditer(_fold(text))):
+        w = m.group(0)
+        joined = re.sub(r"[^a-z]", "", w)
+        forms = {joined, _stem(joined)}
+        if joined != w:
+            for part in re.split(r"[^a-z]+", w):
+                if part:
+                    forms |= {part, _stem(part)}
+        for f in forms:
+            pos.setdefault(f, []).append(i)
+    return pos
+
+
+def _entry_words(e: LedgerEntry, v: VContext) -> dict[str, list[int]]:
+    key = ("words", e.id)
+    if key not in v.cache:
+        v.cache[key] = _word_positions(e.readable())
+    return v.cache[key]
+
+
+def _near(pos: dict[str, list[int]], tokens: list[str], window: int) -> bool:
+    """All tokens occur, and some occurrence of the first token has every other token within `window` words."""
+    if not tokens or any(t not in pos for t in tokens):
+        return False
+    rest = [t for t in tokens[1:] if t != tokens[0]]
+    return any(all(any(abs(p - q) <= window for q in pos[t]) for t in rest) for p in pos[tokens[0]])
+
+
+def name_in_words(full_name: str, pos: dict[str, list[int]]) -> bool:
+    """The person's folded first and last name tokens appear close together (case- and accent-insensitive)."""
+    tokens = name_tokens(full_name)
+    if not tokens:
+        return False
+    return _near(pos, [tokens[0], tokens[-1]], NAME_WINDOW)
+
+
+def name_in_text(full_name: str, text: str | None) -> bool:
+    return name_in_words(full_name, _word_positions(text))
+
+
+_INTERN_FORMS = {"intern", "interns", "internship", "internships", "internee", "internees"}
+_TITLE_STOP = {"a", "an", "the", "and", "or", "of", "for", "in", "at", "to", "with", "on", "by", "from", "cum", "via"}
+_TITLE_GENERIC = {"intern", "trainee", "programme", "program", "role", "position", "opening", "opportunity", "job",
+                  "vacancy", "summer", "winter", "spring", "autumn", "fall", "off", "cycle", "offcycle", "full",
+                  "time", "part", "paid", "unpaid", "remote", "hybrid", "onsite", "new"}
+
+
+def _stem(w: str) -> str:
+    if w in _INTERN_FORMS:
+        return "intern"
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3] + "y"
+    if w.endswith("s") and not w.endswith("ss") and len(w) > 3:
+        return w[:-1]
+    return w
+
+
+def title_tokens(title: str) -> list[str]:
+    """Key tokens of an opportunity title: stemmed words minus stopwords and generic internship words."""
+    words = [_stem(p) for w in _WORD_RE.findall(_fold(title)) for p in re.split(r"[^a-z]+", w) if p]
+    words = [w for w in words if w not in _TITLE_STOP]
+    key = [w for w in words if w not in _TITLE_GENERIC and len(w) >= 2]
+    out: list[str] = []
+    for w in key or words:
+        if w not in out:
+            out.append(w)
+    return out
+
+
+def title_in_words(title: str, pos: dict[str, list[int]]) -> bool:
+    tokens = title_tokens(title)
+    return _near(pos, tokens, max(6, len(tokens) + 4))
+
+
+def _linkedin_matches_name(full_name: str, slug: str, entry: LedgerEntry | None) -> bool:
+    """The profile slug or its search-result title contains the person's last name."""
+    tokens = name_tokens(full_name)
+    if not tokens:
+        return False
+    first, last = tokens[0], tokens[-1]
+    slug_words = re.findall(r"[a-z]+", _fold(slug))
+    joined = "".join(slug_words)
+    if last in slug_words or (len(last) >= 4 and last in joined) or (first + last) in joined or (last + first) in joined:
+        return True
+    return bool(entry is not None and entry.title and last in _word_positions(entry.title))
 
 
 def _source_type(e: LedgerEntry, company_domain: str | None) -> SourceType:
@@ -236,6 +375,11 @@ def validate_opportunity(ox: OpportunityX, company_domain: str | None, careers_u
     if ox.deadline and deadline is None and not deadline_text:
         deadline_text = _txt(ox.deadline, 100)
     status = ox.status
+    # The title itself must be evidenced: its key words appear together in a cited source's readable text.
+    title_ok = any(title_in_words(title, _entry_words(e, v)) for e in entries)
+    if not title_ok and status != OpportunityStatus.unverified:
+        status = OpportunityStatus.unverified.value
+        v.warn(f"'{title}': the title does not appear in its sources; status set to Unverified")
     if status == OpportunityStatus.currently_open and deadline and deadline < v.today:
         status = OpportunityStatus.closed.value
         v.warn(f"'{title}': deadline {deadline.isoformat()} has passed; status set to Closed")
@@ -349,8 +493,37 @@ def validate_company(cx: CompanyX, v: VContext, *, is_primary: bool) -> ValidCom
         opps.sort(key=lambda o: -(o.data["relevance_score"] or 0))
         v.warn(f"Kept the 15 most relevant of {len(opps)} opportunities for {name}")
         opps = opps[:15]
+    _validate_hiring_status(data, fact_sources, opps, name, v)
     return ValidCompany(data=data, is_primary=is_primary, existence_ids=existence, fact_sources=fact_sources,
                         opportunities=opps)
+
+
+_LIVE_STATUSES = {OpportunityStatus.currently_open.value, OpportunityStatus.not_yet_open.value}
+_RELEVANT_FAMILIES = {RoleFamily.target.value, RoleFamily.adjacent.value}
+
+
+def _validate_hiring_status(data: dict, fact_sources: dict[str, list[str]], opps: list[ValidOpportunity], name: str,
+                            v: VContext) -> None:
+    """F6: `actively_hiring_interns` needs ≥ 1 surviving target/adjacent opening that is open or not yet open; any
+    other non-unknown value needs a ledger source in fact_sources["hiring_status"]. Otherwise -> unknown."""
+    hs = str(data.get("hiring_status") or HiringStatus.unknown.value)
+    if hs == HiringStatus.unknown.value:
+        return
+    if hs == HiringStatus.actively_hiring_interns.value:
+        live = [o for o in opps if str(o.data["role_family"]) in _RELEVANT_FAMILIES
+                and str(o.data["status"]) in _LIVE_STATUSES]
+        if live:
+            ids = fact_sources.setdefault("hiring_status", [])
+            ids += [i for o in live for i in o.source_ids if i not in ids]
+            return
+        v.warn(f"{name}: no evidenced open target or adjacent internship survived validation; "
+               f"Hiring status set to Unknown")
+    elif not fact_sources.get("hiring_status"):
+        v.warn(f"{name}: hiring status '{hs}' has no supporting source; Hiring status set to Unknown")
+    else:
+        return
+    data["hiring_status"] = HiringStatus.unknown.value
+    fact_sources.pop("hiring_status", None)
 
 
 def _dedupe_opportunities(opps: list[ValidOpportunity]) -> list[ValidOpportunity]:
@@ -435,7 +608,7 @@ def validate_similar(ex: CompanyExtraction, v: VContext, companies: list[ValidCo
 
 # --- people ----------------------------------------------------------------------------------------------
 
-def validate_pattern(ex: PeopleExtraction, v: VContext) -> EmailPattern | None:
+def validate_pattern(ex: PeopleExtraction, v: VContext, company_domain: str | None = None) -> EmailPattern | None:
     p = ex.email_pattern
     pattern = (p.pattern or "").strip()
     example = (p.evidence_example or "").strip()
@@ -446,6 +619,15 @@ def validate_pattern(ex: PeopleExtraction, v: VContext) -> EmailPattern | None:
         v.warn(f"Ignored email pattern '{pattern}': only {{first}}, {{last}}, {{f}}, {{l}} and . _ - are allowed")
         return None
     local_tpl, pdomain = m.group(1), m.group(2).lower()
+    if pdomain in FREE_MAIL_DOMAINS or base_domain(pdomain) in FREE_MAIL_DOMAINS:
+        v.warn(f"Ignored email pattern '{pattern}': {pdomain} is a free-mail domain, not the company's own")
+        return None
+    if not company_domain:
+        v.warn(f"Ignored email pattern '{pattern}': the company's own domain is unknown")
+        return None
+    if pdomain != company_domain and not pdomain.endswith("." + company_domain):
+        v.warn(f"Ignored email pattern '{pattern}': {pdomain} is not the company's domain ({company_domain})")
+        return None
     if not EMAIL_RE.match(example):
         v.warn(f"Ignored email pattern '{pattern}': no real example address")
         return None
@@ -457,7 +639,7 @@ def validate_pattern(ex: PeopleExtraction, v: VContext) -> EmailPattern | None:
     if not re.fullmatch(shape, example.split("@")[0].lower()):
         v.warn(f"Ignored email pattern '{pattern}': it does not match the example {example}")
         return None
-    e = _find_verbatim(example, valid_ids(p.evidence_source_ids, v), v)
+    e = _find_email(example, valid_ids(p.evidence_source_ids, v), v)
     if e is None:
         v.warn(f"Ignored email pattern '{pattern}': example {example} not found in any retrieved source text")
         return None
@@ -471,8 +653,6 @@ _CREDENTIALS = {"cfa", "ca", "frm", "mba", "cpa", "acca", "phd"}
 
 def name_tokens(full_name: str) -> list[str]:
     """ASCII-fold, lowercase, split on whitespace/commas, keep letters only per token (so 'Ver-ma' -> 'verma')."""
-    import unicodedata
-
     folded = "".join(c for c in unicodedata.normalize("NFKD", full_name or "") if not unicodedata.combining(c))
     tokens = [re.sub(r"[^a-z]", "", t) for t in re.split(r"[\s,]+", folded.lower())]
     tokens = [t for t in tokens if t]
@@ -500,13 +680,52 @@ def _phone_digits(s: str) -> str:
     return ("+" if s.startswith("+") else "") + re.sub(r"\D", "", s)
 
 
-def _phone_in(digits: str, text: str) -> bool:
-    bare = digits.lstrip("+")
-    for m in re.finditer(r"\+?\d[\d\s().\-/]{6,}\d", text or ""):
-        cand = re.sub(r"\D", "", m.group(0))
-        if bare == cand or (len(bare) >= 8 and (cand.endswith(bare) or bare.endswith(cand) and len(cand) >= 8)):
-            return True
+def _national(digits: str) -> str:
+    """Strip only a known country code (when written with + or 00) or a single trunk 0, e.g. +91 / 0 for India."""
+    intl = digits.startswith("+")
+    d = digits.lstrip("+")
+    if not intl and d.startswith("00"):
+        intl, d = True, d[2:]
+    if intl:
+        cc = next((c for c in _COUNTRY_CODES if d.startswith(c) and len(d) - len(c) >= 6), None)
+        return d[len(cc):] if cc else d
+    if d.startswith("0"):
+        return d[1:]
+    if len(d) == 12 and d.startswith("91"):  # Indian number written with its country code but without "+"
+        return d[2:]
+    return d
+
+
+def _is_date(a: str, b: str, c: str) -> bool:
+    x, y, z = int(a), int(b), int(c)
+    if len(a) == 4:  # YYYY-MM-DD
+        return 1900 <= x <= 2100 and 1 <= y <= 12 and len(c) <= 2 and 1 <= z <= 31
+    if len(a) <= 2 and (len(c) == 2 or (len(c) == 4 and 1900 <= z <= 2100)):  # DD-MM-YYYY, MM/DD/YY, ...
+        return 1 <= x <= 31 and 1 <= y <= 31 and (x <= 12 or y <= 12)
     return False
+
+
+def phone_numbers_in(text: str | None) -> list[tuple[str, str]]:
+    """Phone-like numbers in text as (digits with leading + kept, raw text), ignoring date-like patterns."""
+    scrubbed = _DATE_CAND_RE.sub(lambda m: " ; " if _is_date(m.group(1), m.group(3), m.group(4)) else m.group(0),
+                                 text or "")
+    out = []
+    for m in PHONE_FIND_RE.finditer(scrubbed):
+        found = _phone_digits(m.group(0))
+        if 8 <= len(found.lstrip("+")) <= 15:
+            out.append((found, m.group(0).strip()))
+    return out
+
+
+def _phone_match(digits: str, text: str | None) -> tuple[str, str] | None:
+    """(digits, raw) of the number as published on the page when its digits equal `digits` (country code aside)."""
+    want = _national(digits)
+    if len(want) < 6:
+        return None
+    for found, raw in phone_numbers_in(text):
+        if _national(found) == want:
+            return found, raw
+    return None
 
 
 def validate_person(px: PersonX, v: VContext, company_domain: str | None, pattern: EmailPattern | None
@@ -521,6 +740,14 @@ def validate_person(px: PersonX, v: VContext, company_domain: str | None, patter
         if is_submitted:
             v.pending.append(f"Could not confirm {name}'s current role from public sources.")
         return None
+    # V6: a cited source only counts if it actually names the person (first + last name, close together).
+    named = [sid for sid in role_ids if name_in_words(name, _entry_words(v.ledger.get(sid), v))]
+    if not named:
+        v.warn(f"Dropped {name}: their name does not appear in any cited source")
+        if is_submitted:
+            v.pending.append(f"Could not confirm {name}'s current role from public sources.")
+        return None
+    role_ids = named
 
     # V7 LinkedIn
     linkedin_id, slug, linkedin_url = None, None, None
@@ -531,8 +758,10 @@ def validate_person(px: PersonX, v: VContext, company_domain: str | None, patter
         entry = v.ledger.by_url(v.input_url)
     if entry is not None and (not entry.is_user_input_only or allow_ui):
         s = linkedin_profile_slug(entry.url)
-        if s:
+        if s and _linkedin_matches_name(name, s, entry):
             linkedin_id, slug, linkedin_url = entry.id, s, canonical_linkedin_profile_url(s)
+        elif s:
+            v.warn(f"Ignored LinkedIn URL for {name}: the profile does not match their name")
     elif lid:
         v.warn(f"Ignored LinkedIn URL for {name}: it was not in the retrieved sources")
 
@@ -544,7 +773,7 @@ def validate_person(px: PersonX, v: VContext, company_domain: str | None, patter
     if want in ("verified", "public_unverified") and raw_email:
         found = None
         if EMAIL_RE.match(raw_email):
-            found = _find_verbatim(raw_email, valid_ids(px.email_source_ids, v, allow_user_input=False), v)
+            found = _find_email(raw_email, valid_ids(px.email_source_ids, v, allow_user_input=False), v)
         if found is not None:
             src_dom = base_domain(found.url)
             own = src_dom and (src_dom == company_domain or src_dom == email_domain(raw_email))
@@ -583,9 +812,12 @@ def validate_person(px: PersonX, v: VContext, company_domain: str | None, patter
         if 8 <= len(digits.lstrip("+")) <= 15:
             for sid in valid_ids(px.phone_source_ids, v):
                 e = v.ledger.get(sid)
-                if _source_type(e, company_domain) == SourceType.official_site and _phone_in(digits, e.readable()):
-                    phone, phone_status, phone_url = digits, "verified", e.url
-                    phone_source = (e.id, _snippet(e, raw_phone))
+                if _source_type(e, company_domain) != SourceType.official_site:
+                    continue
+                match = _phone_match(digits, e.readable())
+                if match:  # store the digits exactly as published on the page
+                    phone, phone_status, phone_url = match[0], "verified", e.url
+                    phone_source = (e.id, _snippet(e, match[1]))
                     break
         if phone is None:
             v.warn(f"Dropped phone for {name}: not published on the company's own site")
@@ -636,7 +868,7 @@ def validate_person(px: PersonX, v: VContext, company_domain: str | None, patter
 
 
 def validate_people(ex: PeopleExtraction, v: VContext, company_domain: str | None) -> list[ValidPerson]:
-    pattern = validate_pattern(ex, v)
+    pattern = validate_pattern(ex, v, company_domain)
     people: list[ValidPerson] = []
     for px in ex.people:
         vp = validate_person(px, v, company_domain, pattern)

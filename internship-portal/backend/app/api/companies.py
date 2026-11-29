@@ -115,7 +115,8 @@ def patch_company(company_id: int, body: CompanyUpdate, db: Session = Depends(ge
                                        {"field": "website", "existing_id": owner.id})
             if set_field(db, EntityType.company, c, "website", website and website[:500], ChangeSource.user, lock=True):
                 changed.append(fld)
-            set_field(db, EntityType.company, c, "domain", domain, ChangeSource.user)
+            # domain is derived from website: lock it together so research never re-points it.
+            set_field(db, EntityType.company, c, "domain", domain, ChangeSource.user, lock=True)
             continue
         if fld == "priority_score":
             if value is None:
@@ -130,7 +131,7 @@ def patch_company(company_id: int, body: CompanyUpdate, db: Session = Depends(ge
         if set_field(db, EntityType.company, c, fld, value, ChangeSource.user, lock=fld in LOCKABLE):
             changed.append(fld)
     if unlock:
-        unlock_fields(c, unlock)
+        unlock_fields(c, [*unlock, "domain"] if "website" in unlock else unlock)
     if changed:
         log_activity(db, ActivityKind.record_updated, f"Edited company {c.name}: {', '.join(changed)}",
                      entity_type=EntityType.company, entity_id=c.id)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -132,23 +132,32 @@ def submit_text(session: Session, settings: Settings, text: str) -> tuple[str, l
 
 
 def cancel_job(session: Session, job: ResearchJob) -> ResearchJob:
-    status = str(job.status)
-    if status == JobStatus.queued.value:
-        job.status = JobStatus.cancelled
-        job.finished_at = utcnow()
-        job.current_message = "Cancelled"
+    """Conditional updates, so a worker that claims the job concurrently is never overwritten: a queued job is
+    cancelled only `WHERE status='queued'`; if the worker won the race, the running job gets cancel_requested."""
+    now = utcnow()
+    done = session.execute(
+        update(ResearchJob).where(ResearchJob.id == job.id, ResearchJob.status == JobStatus.queued)
+        .values(status=JobStatus.cancelled, finished_at=now, current_message="Cancelled", updated_at=now)
+        .execution_options(synchronize_session=False)).rowcount
+    if done == 1:
         if job.queue_item_id:
             item = session.get(ResearchQueueItem, job.queue_item_id)
             if item is not None and str(item.status) == QueueStatus.queued.value:
                 item.status = QueueStatus.pending
         log_activity(session, ActivityKind.job_cancelled, f"Cancelled research: {job.input_text[:200]}", job_id=job.id)
-    elif status == JobStatus.running.value:
-        job.cancel_requested = True
-        job.current_message = "Cancelling…"
     else:
+        done = session.execute(
+            update(ResearchJob).where(ResearchJob.id == job.id, ResearchJob.status == JobStatus.running)
+            .values(cancel_requested=True, current_message="Cancelling…", updated_at=now)
+            .execution_options(synchronize_session=False)).rowcount
+    if done != 1:
+        session.rollback()
+        session.refresh(job)
+        status = str(job.status)
         raise ApiError(409, "job_not_cancellable", f"Job {job.id} has already finished ({status}).",
                        {"status": status})
     session.commit()
+    session.refresh(job)
     return job
 
 

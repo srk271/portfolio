@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -23,6 +24,7 @@ from app.models import (
     Company,
     Contact,
     Opportunity,
+    RecordSource,
     ResearchJob,
     ResearchJobResult,
     ResearchQueueItem,
@@ -34,6 +36,7 @@ from app.models.enums import (
     ClassificationMethod,
     EntityType,
     EventLevel,
+    HiringStatus,
     InputType,
     JobOrigin,
     JobStatus,
@@ -43,6 +46,7 @@ from app.models.enums import (
     ResearchDepth,
     ResearchMode,
     ResultAction,
+    RoleFamily,
 )
 from app.models.labels import INPUT_TYPE_LABELS, JOB_STATUS_LABELS, OPPORTUNITY_STATUS_LABELS
 from app.research import prompts
@@ -103,6 +107,7 @@ from app.services.scoring import (
 log = logging.getLogger("app.research.pipeline")
 
 GENERIC_ERROR = "Research failed because of an internal error. See the server log for details."
+TERMINAL_WRITE_DELAYS = (0.2, 0.5, 1.0, 2.0)  # backoff between attempts when a terminal-state write hits a DB error
 _PEOPLE_PAGE_RE = re.compile(r"team|people|leadership|management|partners|about|our-firm|press|news|media", re.I)
 
 
@@ -399,7 +404,32 @@ class Pipeline:
         add_job_result(s, ctx.job_id, EntityType.company, company.id, action, company.name)
         for vo in vc.opportunities:
             self._save_opportunity(s, company, vo)
+        self._reconcile_hiring_status(s, company)
         return company
+
+    def _reconcile_hiring_status(self, s: Session, company: Company) -> None:
+        """F6 on the stored row: a non-unknown hiring status that no saved evidence supports any more goes back to
+        unknown (merge alone never lets research clear it, because an incoming `unknown` is weak). User locks win."""
+        if "hiring_status" in (company.locked_fields or []):
+            return
+        current = str(company.hiring_status or HiringStatus.unknown.value)
+        if current == HiringStatus.unknown.value:
+            return
+        s.flush()
+        if current == HiringStatus.actively_hiring_interns.value:
+            supported = s.scalar(select(func.count(Opportunity.id)).where(
+                Opportunity.company_id == company.id,
+                Opportunity.role_family.in_([RoleFamily.target, RoleFamily.adjacent]),
+                Opportunity.status.in_([OpportunityStatus.currently_open, OpportunityStatus.not_yet_open])))
+        else:
+            supported = s.scalar(select(func.count(RecordSource.id)).where(
+                RecordSource.entity_type == EntityType.company, RecordSource.entity_id == company.id,
+                RecordSource.field == "hiring_status"))
+        if supported:
+            return
+        set_field(s, EntityType.company, company, "hiring_status", HiringStatus.unknown, ChangeSource.system,
+                  self.ctx.job_id)
+        self.ctx.warn(f"Hiring status for {company.name} reset to Unknown: no saved evidence supports it any more")
 
     def _source(self, s: Session, entity_type: EntityType, entity_id: int, fld: str, sid: str,
                 company_domain: str | None, snippet: str | None = None) -> None:
@@ -486,6 +516,12 @@ class Pipeline:
                 self.stage_b_error = exc.code
             ctx.warn(f"People research did not complete: {exc.message}", JobStep.research_people, degrade=True)
             ctx.add_pending(f"Re-run research to find contacts for {name}")
+        except Exception:  # noqa: BLE001  - the company is already saved, so the job is partial, not failed
+            log.exception("People stage of job %s failed with an unexpected error", ctx.job_id)
+            self.stage_b_error = "internal_error"
+            ctx.warn("People research did not complete because of an internal error. See the server log.",
+                     JobStep.research_people, degrade=True)
+            ctx.add_pending(f"Re-run research to find contacts for {name}")
 
     def _people_user_message(self, max_s: int, max_f: int) -> str:
         ctx, st, job = self.ctx, self.settings, self.job
@@ -564,17 +600,24 @@ class Pipeline:
         existing = match_contact(s, company_id=company.id, slug=data.get("linkedin_slug"),
                                  normalized_name=data["normalized_name"])
         now = utcnow()
+        linkedin_kept = bool(data.get("linkedin_slug"))
+        if data.get("linkedin_slug"):
+            clash = s.scalars(select(Contact).where(Contact.linkedin_slug == data["linkedin_slug"],
+                                                    Contact.id != (existing.id if existing is not None else -1))).first()
+            if clash is not None:  # someone else (different name, or another company) already owns this profile
+                ctx.warn(f"LinkedIn profile for {data['full_name']} already belongs to {clash.full_name} "
+                         f"({clash.company.name if clash.company else 'another company'}); not attached")
+                data.pop("linkedin_slug", None)
+                data.pop("linkedin_url", None)
+                linkedin_kept = False
         if existing is not None:
             changed = False
             if existing.company_id != company.id:
+                old_company = existing.company.name if existing.company else f"company {existing.company_id}"
                 changed |= set_field(s, EntityType.contact, existing, "company_id", company.id, ChangeSource.research,
                                      ctx.job_id)
-            if data.get("linkedin_slug") and existing.linkedin_slug != data["linkedin_slug"]:
-                clash = s.scalars(select(Contact).where(Contact.linkedin_slug == data["linkedin_slug"],
-                                                        Contact.id != existing.id)).first()
-                if clash is not None:
-                    data.pop("linkedin_slug", None)
-                    data.pop("linkedin_url", None)
+                ctx.warn(f"Moved {existing.full_name} from {old_company} to {company.name}: same LinkedIn profile "
+                         f"and name")
             changed |= merge_entity(s, EntityType.contact, existing, data, ctx.job_id, ctx.warnings)
             contact = existing
             contact.last_verified_at = now
@@ -588,7 +631,7 @@ class Pipeline:
         dom = company.domain
         for sid in vp.role_ids:
             self._source(s, EntityType.contact, contact.id, "*", sid, dom)
-        if vp.linkedin_id:
+        if vp.linkedin_id and linkedin_kept:
             self._source(s, EntityType.contact, contact.id, "linkedin_url", vp.linkedin_id, dom)
         if vp.email_source:
             self._source(s, EntityType.contact, contact.id, "professional_email", vp.email_source[0], dom,
@@ -712,13 +755,35 @@ class Pipeline:
                 ResearchQueueItem.status.in_([QueueStatus.pending, QueueStatus.queued]))).first()
             item.status = QueueStatus.dismissed if clash is not None else QueueStatus.pending
 
+    def _terminal_write(self, write: Callable[[Session], None], what: str) -> None:
+        """Run a terminal-state write in its own transaction, retrying on transient DB errors (e.g. SQLite
+        'database is locked') with a short backoff. Raises the last error when every attempt failed."""
+        for attempt in range(len(TERMINAL_WRITE_DELAYS) + 1):
+            try:
+                with session_scope(self.ctx.session_factory) as s:
+                    write(s)
+                return
+            except OperationalError as exc:
+                if attempt == len(TERMINAL_WRITE_DELAYS):
+                    raise
+                log.warning("Could not record %s for job %s (attempt %d): %s; retrying", what, self.ctx.job_id,
+                            attempt + 1, exc)
+                self.ctx.sleep(TERMINAL_WRITE_DELAYS[attempt])
+
+    def _final_event(self, level: EventLevel, message: str, progress: int | None = None) -> None:
+        try:
+            self.ctx.event(level, JobStep.finalize, message, progress)
+        except Exception:  # noqa: BLE001  - the terminal state is already stored; the event is informational
+            log.exception("Could not write the final event for job %s", self.ctx.job_id)
+
     def finalize(self) -> str:
         ctx = self.ctx
         ctx.progress(JobStep.finalize, 98, "Finishing up", force=True, event=True)
         status = JobStatus.succeeded
         if ctx.degraded or not self.people_ok or ctx.budget_code or self.stage_b_error:
             status = JobStatus.partial
-        with session_scope(ctx.session_factory) as s:
+
+        def write(s: Session) -> None:
             job = s.get(ResearchJob, ctx.job_id)
             counts = self._common_final(s, job)
             summary = (self.extraction_a.research_summary or "").strip() if self.extraction_a else ""
@@ -736,42 +801,57 @@ class Pipeline:
                          f"{self.job.input_text[:200]} — {JOB_STATUS_LABELS[status.value]}: {counts['companies']} "
                          f"companies, {counts['contacts']} contacts, {counts['opportunities']} opportunities",
                          job_id=ctx.job_id)
-        ctx.event(EventLevel.info, JobStep.finalize, f"Finished: {JOB_STATUS_LABELS[status.value]}", 100)
+
+        self._terminal_write(write, "the final status")  # a persistent failure falls through to finish_failed
+        self._final_event(EventLevel.info, f"Finished: {JOB_STATUS_LABELS[status.value]}", 100)
         return status.value
 
     def finish_failed(self, code: str, message: str, summary: str | None = None) -> str:
         ctx = self.ctx
+
+        def write(s: Session) -> None:
+            job = s.get(ResearchJob, ctx.job_id)
+            if job is None:
+                return
+            self._common_final(s, job)
+            job.status = JobStatus.failed
+            job.error_code = code
+            job.error_message = message
+            job.current_message = truncate(message, 500)
+            if summary:
+                job.summary = summary
+            self._queue_item_after(s, JobStatus.failed)
+            log_activity(s, ActivityKind.job_finished,
+                         f"{job.input_text[:200]} — Failed: {message}"[:1000], job_id=ctx.job_id)
+
         try:
-            with session_scope(ctx.session_factory) as s:
-                job = s.get(ResearchJob, ctx.job_id)
-                if job is None:
-                    return JobStatus.failed.value
-                self._common_final(s, job)
-                job.status = JobStatus.failed
-                job.error_code = code
-                job.error_message = message
-                job.current_message = truncate(message, 500)
-                if summary:
-                    job.summary = summary
-                self._queue_item_after(s, JobStatus.failed)
-                log_activity(s, ActivityKind.job_finished,
-                             f"{job.input_text[:200]} — Failed: {message}"[:1000], job_id=ctx.job_id)
-            ctx.event(EventLevel.error, JobStep.finalize, f"Failed: {message}")
-        except Exception:  # noqa: BLE001
+            self._terminal_write(write, "the failure")
+        except Exception:  # noqa: BLE001  - the worker force-fails a job left running (and the sweep backs that up)
             log.exception("Could not record failure for job %s", ctx.job_id)
+            return JobStatus.running.value
+        self._final_event(EventLevel.error, f"Failed: {message}")
         return JobStatus.failed.value
 
     def finish_cancelled(self) -> str:
         ctx = self.ctx
-        with session_scope(ctx.session_factory) as s:
+
+        def write(s: Session) -> None:
             job = s.get(ResearchJob, ctx.job_id)
+            if job is None:
+                return
             self._common_final(s, job)
             job.status = JobStatus.cancelled
             job.current_message = "Cancelled"
             self._queue_item_after(s, JobStatus.cancelled)
             log_activity(s, ActivityKind.job_cancelled, f"Cancelled research: {job.input_text[:200]}",
                          job_id=ctx.job_id)
-        ctx.event(EventLevel.warning, JobStep.finalize, "Cancelled by the user")
+
+        try:
+            self._terminal_write(write, "the cancellation")
+        except Exception:  # noqa: BLE001
+            log.exception("Could not record cancellation for job %s", ctx.job_id)
+            return JobStatus.running.value
+        self._final_event(EventLevel.warning, "Cancelled by the user")
         return JobStatus.cancelled.value
 
 

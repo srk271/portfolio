@@ -36,6 +36,13 @@ WEAK_ENUM_VALUES = {
     "hiring_status": {"unknown"}, "india_presence": {"unknown"}, "runs_internship_program": {"unknown"},
     "role_category": {"other"}, "seniority": {"other"}, "season": {"unspecified"},
 }
+# Derived field -> the user-editable field it is computed from. A derived value is never recomputed by research while
+# its parent is locked (e.g. a user-set website keeps its domain).
+DERIVED_FROM = {
+    EntityType.company: {"normalized_name": "name", "domain": "website"},
+    EntityType.contact: {"normalized_name": "full_name", "linkedin_slug": "linkedin_url"},
+    EntityType.opportunity: {"normalized_title": "title", "application_url_key": "application_url"},
+}
 EMAIL_FIELDS = ("professional_email", "email_status", "email_source_url", "email_pattern")
 PHONE_FIELDS = ("phone", "phone_status", "phone_source_url")
 
@@ -170,6 +177,7 @@ def merge_entity(session: Session, entity_type: EntityType, existing, incoming: 
     locked = set(existing.locked_fields or [])
     changed = False
     incoming = dict(incoming)
+    derived = DERIVED_FROM.get(EntityType(entity_type), {})
 
     if entity_type == EntityType.contact:
         changed |= _merge_contact_channel(session, existing, incoming, EMAIL_FIELDS, job_id, warnings, "email")
@@ -179,6 +187,8 @@ def merge_entity(session: Session, entity_type: EntityType, existing, incoming: 
 
     for field, new in incoming.items():
         if field in locked or field in USER_OWNED:
+            continue
+        if field in derived and derived[field] in locked:
             continue
         if is_empty(new):
             continue

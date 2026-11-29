@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from app.models.enums import InputType, ResearchMode
-from app.services.normalize import JOB_BOARD_DOMAINS, base_domain, is_url_like
+from app.services.normalize import JOB_BOARD_DOMAINS, base_domain, is_url_like, linkedin_profile_slug
 
 CLASSIFICATION_KEYS = ("company_name", "person_name", "role_title", "location_hint", "url", "linkedin_slug",
                        "linkedin_job_id", "name_guess", "confidence", "explanation")
@@ -80,11 +80,10 @@ def _classify_url(text: str) -> RuleResult:
         return RuleResult(t.value, [], ex, ResearchMode.target.value)
 
     if host == "linkedin.com" or host.endswith(".linkedin.com"):
-        m = re.match(r"^/(?:in|pub)/([^/?#]+)", path)
-        if m:  # U1
-            slug = unquote(m.group(1)).lower()
+        slug = linkedin_profile_slug(url)
+        if slug:  # U1 (old /pub/ URLs keep their id segments in the slug)
             ex["linkedin_slug"] = slug
-            ex["name_guess"] = name_guess_from_slug(slug)
+            ex["name_guess"] = name_guess_from_slug(slug.split("/")[1] if slug.startswith("pub/") else slug)
             return result(InputType.linkedin_profile_url)
         m = re.match(r"^/jobs/view/(?:[^/?#]*-)?(\d{6,})", path)
         job_id = m.group(1) if m else None

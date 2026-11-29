@@ -25,10 +25,10 @@ The dashboard lets the student browse, filter, edit outreach status and export a
 | Backend | Python 3.13, FastAPI, SQLAlchemy 2.x ORM, Pydantic v2, pydantic-settings, uvicorn |
 | Database | SQLite at `internship-portal/data/portal.db` by default. Postgres/Supabase via `DATABASE_URL`. `create_all` on startup (MVP) |
 | Background jobs | In-process worker thread(s) plus a persistent `research_jobs` queue table. Interrupted `running` jobs are re-queued on startup. The UI polls progress. |
-| AI / web research | Anthropic Python SDK (`anthropic` 1.x). Claude `claude-sonnet-5-5` (env `CLAUDE_MODEL`) with server tools `web_search_20260209` and `web_fetch_20260209`. `claude-haiku-5-5` (env `CLAUDE_FAST_MODEL`) for ambiguous-input classification. The only credential is `ANTHROPIC_API_KEY`. The container reaches only `api.anthropic.com`; the backend never fetches web pages itself. |
+| AI / web research | Anthropic Python SDK (`anthropic` 2.x, pinned `anthropic==2.14.0`). Claude `claude-sonnet-5-5` (env `CLAUDE_MODEL`) with server tools `web_search_20260209` and `web_fetch_20260209`. `claude-haiku-5-5` (env `CLAUDE_FAST_MODEL`) for ambiguous-input classification. The only credential is `ANTHROPIC_API_KEY`. The container reaches only `api.anthropic.com`; the backend never fetches web pages itself. |
 | Excel | openpyxl: styled headers, frozen header row, autofilter, widths, hyperlinks, date formats, conditional colours |
 | Frontend | React 18, Vite, TypeScript, Tailwind CSS, React Router, TanStack Query. Built to `frontend/dist` and served by FastAPI at `/` (API under `/api`, SPA fallback). Dev: Vite proxy to `:8000` |
-| Auth | Optional. `PORTAL_PASSWORD` → signed session cookie. Disabled when unset. Supabase Auth in Phase 6 |
+| Auth | Optional. `PORTAL_PASSWORD` → signed session cookie. Disabled when unset. The server binds `127.0.0.1` by default and refuses a non-loopback `HOST` without `PORTAL_PASSWORD` unless `ALLOW_INSECURE_LAN=1`. Supabase Auth in Phase 6 |
 | Data policy | **No seed, demo or fake data anywhere.** Explicit empty states. Mocked Claude responses exist only inside `backend/tests/`. |
 | Missing API key | The app runs normally. Research endpoints return `503 anthropic_not_configured` with setup instructions. Settings shows "not configured". |
 
@@ -260,15 +260,15 @@ frontend/
 
 ### 3.4 Dependencies
 
-`backend/pyproject.toml` (`requires-python = ">=3.13"`):
+`backend/requirements.txt` (exact pins installed by `start.sh`; `backend/pyproject.toml` declares the same packages with lower bounds, `requires-python = ">=3.13"`):
 
 | Group | Packages |
 |---|---|
-| runtime | `fastapi>=0.115`, `uvicorn[standard]>=0.30`, `sqlalchemy>=2.0.30`, `pydantic>=2.8`, `pydantic-settings>=2.4`, `anthropic>=1.7,<2`, `openpyxl>=3.1`, `itsdangerous>=2.2`, `tldextract>=5.1` |
+| runtime | `fastapi==0.165.0`, `uvicorn==0.55.0`, `sqlalchemy==2.1.9`, `pydantic==2.14.4`, `pydantic-settings==2.16.3`, `anthropic==2.14.0` (built on `httpx2`), `openpyxl==3.1.5`, `itsdangerous==2.2.0`, `python-multipart==0.0.34`, `tldextract==5.4.0` |
 | extra `postgres` | `psycopg[binary]>=3.2` |
-| extra `dev` | `pytest>=8`, `httpx>=0.27` (needed by FastAPI `TestClient`; independent of the `httpx2` that anthropic uses), `ruff` |
+| dev / tests | `pytest==9.2.0`, `httpx==0.29.0` (needed by FastAPI `TestClient`; independent of the `httpx2` that anthropic uses), `ruff` |
 
-`frontend/package.json`: `react@^18.3`, `react-dom@^18.3`, `react-router-dom@^6.26`, `@tanstack/react-query@^5.51`, `clsx@^2`. Dev: `vite@^5.4`, `@vitejs/plugin-react@^4.3`, `typescript@^5.5`, `tailwindcss@^3.4`, `postcss@^8`, `autoprefixer@^10`, `@types/react`, `@types/react-dom`. Scripts: `dev` (`vite`), `build` (`tsc -b && vite build`), `preview`.
+`frontend/package.json`: `react@^18.3.1`, `react-dom@^18.3.1`, `react-router@^7.18.7`, `@tanstack/react-query@^5.108.4`, `clsx@^2.1.1`, `lucide-react@^1.83.0`. Dev: `vite@^8.4.0`, `@vitejs/plugin-react@^6.3.0`, `typescript@~7.0.2`, `tailwindcss@^4.3.5` with `@tailwindcss/vite@^4.3.5` (no PostCSS config), `oxlint@^1.94.0`, `@types/react@^18.3.32`, `@types/react-dom@^18.3.7`, `@types/node@^26.6.6`. Scripts: `dev` (`vite`), `build` (`tsc -b && vite build`), `typecheck` (`tsc -b`), `lint` (`oxlint`), `preview`.
 
 ### 3.5 Running
 
@@ -276,7 +276,7 @@ frontend/
 |---|---|
 | Backend dev | `cd internship-portal/backend && python3.13 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]" && uvicorn app.main:app --reload --port 8000` |
 | Frontend dev | `cd internship-portal/frontend && npm install && npm run dev` → http://localhost:5173 (proxies `/api` to :8000) |
-| Production-like | `cd frontend && npm run build`, then `cd ../backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1` → http://127.0.0.1:8000 |
+| Production-like | `./start.sh` (builds the frontend if needed, then `python -m app.serve`: binds `HOST`, default `127.0.0.1`, and `PORT`, default `8000`, with one uvicorn worker) → http://127.0.0.1:8000. Equivalent manual form: `cd backend && uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1` |
 | Tests | `cd backend && pytest` (no network; FakeGateway) |
 
 ---
@@ -284,10 +284,11 @@ frontend/
 ## 4. Backend runtime design
 
 ### 4.1 Startup (`main.py` lifespan)
+0. Bind safety: if the served address (`HOST`, or uvicorn's `--host`) is not loopback, `PORTAL_PASSWORD` is unset and `ALLOW_INSECURE_LAN` is not `1`, startup aborts with a clear error (`python -m app.serve`, used by `start.sh`, exits with code 2 before uvicorn starts).
 1. `settings = get_settings()`. Create `PORTAL_ROOT/data/` if missing.
 2. Build the engine. SQLite gets the pragmas from DATABASE.md §1. `Base.metadata.create_all(engine)`.
 3. `recover_interrupted_jobs()`: `running` → `queued`, or `failed`/`interrupted` after `JOB_MAX_ATTEMPTS`.
-4. If `WORKER_ENABLED`: `app.state.worker = ResearchWorker(...).start()`.
+4. If `WORKER_ENABLED`: `app.state.worker = ResearchWorker(...).start()`. While running, the worker force-fails any job that `run_job` returned or raised without a terminal write, and every `min(60 s, JOB_STALE_AFTER_SECONDS/4)` sweeps `running` jobs whose heartbeat is older than `JOB_STALE_AFTER_SECONDS` (and that no worker thread of this process is running): re-queued while `attempts < JOB_MAX_ATTEMPTS`, else `failed`/`interrupted`. Terminal-state writes (succeeded/partial/failed/cancelled) are retried with a short backoff on transient DB errors.
 5. Log a one-line config summary: model names, key present yes/no, DB backend. **Never log secret values.**
 
 On shutdown: `worker.stop()`.
@@ -295,7 +296,7 @@ On shutdown: `worker.stop()`.
 ### 4.2 Request pipeline
 - `api_router` (prefix `/api`) includes all routers. Every router except `health` and `auth` depends on `require_auth`, which is a no-op when `PORTAL_PASSWORD` is unset.
 - Exception handlers produce the error envelope (API.md §2) for `ApiError`, `HTTPException`, `RequestValidationError` and `Exception`.
-- Body size limit of 256 KB, enforced by a small middleware that checks `Content-Length`.
+- Body size limit of 256 KB, enforced by a small ASGI middleware: by `Content-Length`, and for bodies without one (chunked) by counting the streamed bytes. Either way the response is the `413 payload_too_large` envelope.
 - After the API router, `GET /{full_path:path}` serves the SPA:
   - `full_path` starts with `api` → 404 JSON envelope.
   - An existing file inside `FRONTEND_DIST` (resolved path checked to stay inside the directory) → `FileResponse` (favicon, `/assets/*`; also mount `StaticFiles` at `/assets`).
@@ -304,7 +305,8 @@ On shutdown: `worker.stop()`.
 
 ### 4.3 Auth
 - `PORTAL_PASSWORD` unset → auth disabled. `GET /api/auth/status` returns `{auth_enabled:false, authenticated:true}`.
-- Set → `POST /api/auth/login` verifies with `hmac.compare_digest` and sets cookie `portal_session` = `URLSafeTimedSerializer(SESSION_SECRET, salt="portal-session").dumps({"v": 1})`. Attributes: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age = SESSION_MAX_AGE_DAYS·86400`, `Secure` if `COOKIE_SECURE`. `require_auth` checks `loads(token, max_age=...)`.
+- Set → `POST /api/auth/login` verifies with `hmac.compare_digest` and sets cookie `portal_session` = `URLSafeTimedSerializer(SESSION_SECRET, salt="portal-session").dumps({"v": 2, "pv": <password version>, "iat": <unix time>})`, where the password version is `HMAC-SHA256(SESSION_SECRET, PORTAL_PASSWORD)` (first 32 hex chars). Attributes: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age = SESSION_MAX_AGE_DAYS·86400`, `Secure` if `COOKIE_SECURE`. `require_auth` checks `loads(token, max_age=...)`, `v == 2`, the password version and `iat`. Changing `PORTAL_PASSWORD` (or `SESSION_SECRET`) therefore revokes every existing session; logout clears the cookie.
+- Bind address: `start.sh` defaults to `HOST=127.0.0.1`. A non-loopback `HOST` (e.g. `0.0.0.0`) without `PORTAL_PASSWORD` is refused at startup unless `ALLOW_INSECURE_LAN=1` is set explicitly.
 - `SESSION_SECRET` unset → generate `secrets.token_urlsafe(32)` once and persist it to `data/.session_secret` (mode 0600), so sessions survive restarts.
 - Frontend `AuthGate` calls `/api/auth/status` on load. If `auth_enabled && !authenticated` → `/login`. Any `401` → `/login?next=…`.
 
@@ -519,11 +521,11 @@ Contacts are ranked by relevance, then contactability (verified > public > estim
 Authoritative list with code enforcement: RESEARCH_ENGINE.md §3 and §8.
 
 1. **Ledger-only evidence.** Every stored record cites sources that Claude's tools actually retrieved in that job. The structuring model references sources by ledger ID (S1…), never by free-typed URL, and code drops unknown IDs.
-2. **People need proof.** A person is stored only with ≥ 1 retrieved source showing them in that role. Otherwise they are discarded, including the submitted person (a pending task explains why).
-3. **Emails are never invented.** `Verified` and `Publicly listed but unverified` addresses must appear verbatim in retrieved text, and `Verified` also requires an official-domain source. `Estimated` addresses are recomputed in code from a pattern proven by a real published address at the same domain, and the pattern evidence URL is stored. Otherwise the status is `Not available`.
-4. **Phones**: only business numbers that appear verbatim on the company's own site.
-5. **No hiring claims without evidence.** "Currently Open" requires a non-LinkedIn retrieved source, and past deadlines force "Closed". Uncertain roles are "Unverified".
-6. **LinkedIn is never fetched or scraped.** `linkedin.com` is in web_fetch `blocked_domains`. Profiles come only from public search results, and user-submitted LinkedIn URLs are parsed for slug and job ID and searched for.
+2. **People need proof.** A person is stored only with ≥ 1 retrieved source showing them in that role, and that source's readable text (page text, cited snippet or search-result title) must contain their first and last name (case- and accent-insensitive, close together). Otherwise they are discarded, including the submitted person (a pending task explains why). A LinkedIn profile is attached only when its slug or search-result title contains the person's last name, and a LinkedIn slug never silently moves another company's contact (across companies the names must match too, and the move is recorded in field history).
+3. **Emails are never invented.** `Verified` and `Publicly listed but unverified` addresses must appear in retrieved text as a complete address (whole addresses are extracted from the text and compared exactly, so `a.sharma@acme.com` is not proven by `a.sharma@acme.com.au`), and `Verified` also requires an official-domain source. `Estimated` addresses are recomputed in code from a pattern proven by a real published address on the company's own domain (or a subdomain; free-mail domains never qualify), and the pattern evidence URL is stored. Otherwise the status is `Not available`.
+4. **Phones**: only business numbers published on the company's own site. The digits must equal a number on the page exactly (only a known country-code / trunk-0 prefix may differ; date-like patterns are ignored), and the digits are stored as found on the page.
+5. **No hiring claims without evidence.** An opening's title must appear in its source, otherwise it is "Unverified". "Currently Open" requires a non-LinkedIn retrieved source, and past deadlines force "Closed". A company is "Actively hiring interns" only while at least one target/adjacent opening that is open or not yet open survives validation; any other non-unknown hiring status needs a cited source. Otherwise the hiring status is "Unknown", and re-research moves a stored status without saved evidence back to "Unknown" (recorded in field history; user-locked values are kept).
+6. **LinkedIn is never fetched or scraped.** `linkedin.com`, `www.linkedin.com` and `lnkd.in` are always in web_fetch `blocked_domains` (hard-coded; env lists can add domains but never remove these or the contact-data brokers). Profiles come only from public search results, and user-submitted LinkedIn URLs are parsed for slug and job ID and searched for.
 7. **No login bypass, no anti-bot evasion, no contact-data brokers** (blocked domains in both tools).
 8. **Web content is untrusted.** Prompts ignore embedded instructions, outputs are schema-constrained and validated, and model output never triggers actions other than validated DB writes.
 9. **Unknown stays unknown.** Placeholders become NULL, and merges never overwrite known values with empty ones.
@@ -562,15 +564,19 @@ Loaded by `pydantic-settings` from the process environment and `internship-porta
 | `RESEARCH_DISCOVERY_MAX_COMPANIES` | `3` | Companies per role/free-text discovery job |
 | `RESEARCH_USER_COUNTRY` | `IN` | web_search `user_location.country` |
 | `RESEARCH_USER_CITY` | *(empty)* | Optional `user_location.city`, e.g. `Mumbai` |
-| `RESEARCH_SEARCH_BLOCKED_DOMAINS` | `rocketreach.co,zoominfo.com,apollo.io,contactout.com,lusha.com,signalhire.com,leadiq.com,adapt.io` | web_search `blocked_domains` |
-| `RESEARCH_FETCH_BLOCKED_DOMAINS` | the list above + `linkedin.com,lnkd.in,glassdoor.com,glassdoor.co.in` | web_fetch `blocked_domains` |
+| `RESEARCH_SEARCH_BLOCKED_DOMAINS` | `rocketreach.co,zoominfo.com,apollo.io,contactout.com,lusha.com,signalhire.com,leadiq.com,adapt.io` | web_search `blocked_domains`. The broker domains are always added, whatever this says. |
+| `RESEARCH_FETCH_BLOCKED_DOMAINS` | the list above + `linkedin.com,lnkd.in,glassdoor.com,glassdoor.co.in` | web_fetch `blocked_domains`. The brokers plus `linkedin.com`, `www.linkedin.com`, `lnkd.in` are always added. |
 | `WORKER_ENABLED` | `true` | Start the background worker (tests: `false`) |
 | `WORKER_CONCURRENCY` | `1` | Worker threads (1–3) |
 | `WORKER_POLL_SECONDS` | `2` | Idle poll interval |
-| `JOB_MAX_ATTEMPTS` | `2` | Restart re-queue limit |
+| `JOB_MAX_ATTEMPTS` | `2` | Restart / stale-job re-queue limit |
+| `JOB_STALE_AFTER_SECONDS` | `1800` | The worker re-queues/fails a `running` job whose heartbeat is older than this; `0` disables the sweep |
 | `DATABASE_URL` | `sqlite:///{PORTAL_ROOT}/data/portal.db` | Or `postgresql+psycopg://…` (Supabase) |
 | `APP_TIMEZONE` | `Asia/Kolkata` | "Today" for deadlines, daily limits, Excel times, web_search timezone |
-| `PORTAL_PASSWORD` | *(unset)* | Enables auth when set |
+| `PORTAL_PASSWORD` | *(unset)* | Enables auth when set. Changing it revokes existing sessions. |
+| `HOST` | `127.0.0.1` | Bind address used by `start.sh` / `python -m app.serve`. Non-loopback requires `PORTAL_PASSWORD` (or `ALLOW_INSECURE_LAN=1`). |
+| `PORT` | `8000` | Port used by `start.sh` / `python -m app.serve` |
+| `ALLOW_INSECURE_LAN` | `false` | Set `1` to allow a non-loopback `HOST` without a password (not recommended) |
 | `SESSION_SECRET` | *(auto)* | Cookie signing key; generated into `data/.session_secret` if unset |
 | `SESSION_MAX_AGE_DAYS` | `14` | Cookie lifetime |
 | `COOKIE_SECURE` | `false` | Set `true` behind HTTPS |

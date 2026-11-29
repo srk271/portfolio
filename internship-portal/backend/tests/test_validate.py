@@ -18,18 +18,35 @@ from tests.conftest import make_settings
 from tests.fakes import load_json, message
 
 
+PEOPLE_URL = "https://www.examplecapital.test/people"
+TEAM_URL = "https://www.examplecapital.test/team"
+# A fetched directory page that names every test person (role evidence must name the person, V6).
+PEOPLE_TEXT = "People directory\n" + "\n".join(
+    f"{n} — Analyst" for n in ["Rahul Shah", "Priya Mehta", "Test Person", "Other Person", "Third Person",
+                               "Anjali Verma", "Madonna", "Careers Desk", "Low One", "Submitted Low",
+                               *[f"Person {c}" for c in "ABCDEFGH"]])
+
+
+def _people_page() -> dict:
+    return {"content": [{"type": "web_fetch_tool_result", "tool_use_id": "t", "content": {
+        "type": "web_fetch_result", "url": PEOPLE_URL, "retrieved_at": "2026-11-28T10:00:00Z",
+        "content": {"type": "document", "title": "People | Example Capital Advisors",
+                    "source": {"type": "text", "media_type": "text/plain", "data": PEOPLE_TEXT}}}}]}
+
+
 def _ctx(tmp_path, input_type="company_name", input_url=None):
     led = SourceLedger()
     if input_url:
         led.add_user_input(input_url, "research_company")
     led.ingest([message("company_stage_a_1.json"), message("company_stage_a_2.json")], "research_company")
     led.ingest([message("people_stage_b.json")], "research_people")
+    led.ingest([_people_page()], "research_people")  # S7 (S8 when an input URL is present)
     return VContext(ledger=led, settings=make_settings(tmp_path), today=date(2026, 11, 28), input_type=input_type,
                     input_url=input_url)
 
 
 def _person(**kw):
-    base = {"full_name": "Test Person", "designation": "Associate", "role_evidence_source_ids": ["S6"],
+    base = {"full_name": "Test Person", "designation": "Associate", "role_evidence_source_ids": ["S7"],
             "email": "", "email_status": "not_available", "relevance_score": 8}
     base.update(kw)
     return base
@@ -59,7 +76,8 @@ def test_user_input_only_person_dropped_even_if_submitted(tmp_path):
 def test_submitted_person_keeps_user_given_linkedin(tmp_path):
     url = "https://www.linkedin.com/in/rahul-shah-77"
     v = _ctx(tmp_path, "linkedin_profile_url", url)
-    out = _people(v, [_person(full_name="Rahul Shah", role_evidence_source_ids=["S6"], linkedin_source_id="",
+    team = v.ledger.by_url(TEAM_URL).id
+    out = _people(v, [_person(full_name="Rahul Shah", role_evidence_source_ids=[team], linkedin_source_id="",
                               is_submitted_person=True)])
     assert out[0].data["linkedin_url"] == "https://www.linkedin.com/in/rahul-shah-77"
 
@@ -152,13 +170,13 @@ def test_low_relevance_and_limits(tmp_path):
 def test_within_job_duplicates_merged(tmp_path):
     v = _ctx(tmp_path)
     out = _people(v, [_person(full_name="Priya Mehta", role_evidence_source_ids=["S5"], linkedin_source_id="S5"),
-                      _person(full_name="Priya  Mehta", role_evidence_source_ids=["S6"])])
-    assert len(out) == 1 and set(out[0].role_ids) == {"S5", "S6"}
+                      _person(full_name="Priya  Mehta", role_evidence_source_ids=["S7"])])
+    assert len(out) == 1 and set(out[0].role_ids) == {"S5", "S7"}
 
 
 def test_opportunity_status_rules(tmp_path):
     v = _ctx(tmp_path)
-    past = validate_opportunity(OpportunityX(title="Old role", status="currently_open", deadline="2026-10-01",
+    past = validate_opportunity(OpportunityX(title="Summer Analyst", status="currently_open", deadline="2026-10-01",
                                              source_ids=["S4"], relevance_score=8), "examplecapital.test", None, v)
     assert past.data["status"] == "closed"
     li = validate_opportunity(OpportunityX(title="LinkedIn role", status="currently_open", source_ids=["S2"],

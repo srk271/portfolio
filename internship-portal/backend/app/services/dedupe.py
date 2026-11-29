@@ -30,10 +30,20 @@ def match_company(session: Session, *, target_company_id: int | None, domain: st
     return None
 
 
+def same_person_name(a: str | None, b: str | None) -> bool:
+    """Normalized names are equal, or share the same first and last token ("rahul k shah" ~ "rahul shah")."""
+    ta, tb = (a or "").split(), (b or "").split()
+    if not ta or not tb:
+        return False
+    return ta == tb or (ta[0] == tb[0] and ta[-1] == tb[-1])
+
+
 def match_contact(session: Session, *, company_id: int, slug: str | None, normalized_name: str) -> Contact | None:
+    """Slug match within the same company; across companies only when the names also match (the caller moves the
+    contact and records the change). A slug owned by a differently named contact elsewhere is not a match."""
     if slug:
         c = session.scalars(select(Contact).where(Contact.linkedin_slug == slug)).first()
-        if c is not None:
+        if c is not None and (c.company_id == company_id or same_person_name(c.normalized_name, normalized_name)):
             return c
     q = select(Contact).where(Contact.company_id == company_id, Contact.normalized_name == normalized_name)
     if slug:

@@ -21,6 +21,56 @@ from app.logging_config import configure_logging
 log = logging.getLogger("app.main")
 
 MAX_BODY = 256 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """413 for bodies over MAX_BODY: by Content-Length, and by counting streamed bytes when there is no
+    Content-Length (chunked uploads). The counted body is buffered (at most MAX_BODY) and replayed to the app."""
+
+    def __init__(self, app, max_body: int = MAX_BODY):
+        self.app = app
+        self.max_body = max_body
+
+    async def _reject(self, scope, receive, send) -> None:
+        response = envelope(413, "payload_too_large", "Request body is larger than 256 KB.")
+        await response(scope, receive, send)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers") or [])
+        length = headers.get(b"content-length")
+        if length is not None:
+            try:
+                too_big = int(length) > self.max_body
+            except ValueError:
+                too_big = False
+            if too_big:
+                return await self._reject(scope, receive, send)
+            return await self.app(scope, receive, send)
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return None
+            body = message.get("body", b"") or b""
+            total += len(body)
+            if total > self.max_body:
+                return await self._reject(scope, receive, send)
+            chunks.append(body)
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": b"".join(chunks), "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
 NOT_BUILT_HTML = (
     "<!doctype html><html><head><meta charset='utf-8'><title>Frontend not built</title></head>"
     "<body style='font-family:system-ui;padding:2rem'><h1>Frontend not built</h1>"
@@ -38,8 +88,14 @@ def create_app(settings: Settings | None = None, *, gateway_factory: Callable | 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        from app.security import InsecureBindError, bind_host, check_bind_safety
         from app.worker import ResearchWorker, recover_interrupted_jobs
 
+        try:
+            check_bind_safety(bind_host(settings), settings)
+        except InsecureBindError as exc:
+            log.error("%s", exc)
+            raise
         settings.data_path.mkdir(parents=True, exist_ok=True)
         create_all(engine)
         recover_interrupted_jobs(session_factory, settings)
@@ -48,10 +104,10 @@ def create_app(settings: Settings | None = None, *, gateway_factory: Callable | 
             app.state.worker = ResearchWorker(settings, session_factory, gateway_factory).start()
         log.info(
             "Internship Portal %s | model=%s fast=%s extract=%s | anthropic key present: %s | db=%s (%s) | "
-            "worker=%s | auth=%s",
+            "worker=%s | auth=%s | host=%s",
             __version__, settings.claude_model, settings.claude_fast_model, settings.extract_model,
             "yes" if settings.anthropic_configured else "no", settings.database_backend, settings.database_location,
-            "on" if settings.worker_enabled else "off", "on" if settings.auth_enabled else "off",
+            "on" if settings.worker_enabled else "off", "on" if settings.auth_enabled else "off", bind_host(settings),
         )
         try:
             yield
@@ -71,17 +127,7 @@ def create_app(settings: Settings | None = None, *, gateway_factory: Callable | 
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True,
                            allow_methods=["*"], allow_headers=["*"])
 
-    @app.middleware("http")
-    async def body_size_limit(request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length is not None:
-            try:
-                too_big = int(length) > MAX_BODY
-            except ValueError:
-                too_big = False
-            if too_big:
-                return envelope(413, "payload_too_large", "Request body is larger than 256 KB.")
-        return await call_next(request)
+    app.add_middleware(BodySizeLimitMiddleware, max_body=MAX_BODY)
 
     from app.api import api_router
 
