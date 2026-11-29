@@ -64,9 +64,9 @@ What `start.sh` does:
 1. Loads `internship-portal/.env` into the environment.
 2. Creates `backend/.venv` with `python3.13`, or `python3` if 3.13 isn't found, and installs `backend/requirements.txt` when packages are missing.
 3. Builds the frontend (`npm ci && npm run build`) **only if `frontend/dist/index.html` doesn't exist**. After pulling frontend changes, run `npm run build` in `frontend/` yourself.
-4. Creates `data/` and starts uvicorn on `0.0.0.0:${PORT:-8000}` with one worker.
+4. Creates `data/` and starts the server (`python -m app.serve`: uvicorn, one worker) on `${HOST:-127.0.0.1}:${PORT:-8000}`.
 
-> `start.sh` listens on all network interfaces. On a shared network, set `PORTAL_PASSWORD` (see below).
+> By default the portal listens only on `127.0.0.1` (this machine). To reach it from other devices, set `HOST=0.0.0.0` **and** `PORTAL_PASSWORD` (see below). Without a password the server refuses to start on a non-loopback address, with a clear error, unless you explicitly set `ALLOW_INSECURE_LAN=1`.
 
 With no API key, every page shows its empty state, Settings shows Anthropic as **Not configured**, and research submissions return `503 anthropic_not_configured` with setup instructions. Settings are read from `.env` at startup, so restart after you change them.
 
@@ -96,7 +96,8 @@ A code reload interrupts any running job. The job is re-queued on restart.
 | Variable | Required? | Where to get it | Used for |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | **Yes**, for research | [console.anthropic.com](https://console.anthropic.com) → **API keys** → Create key. Use a **dedicated key** for this app, ideally in its own workspace, and set a **monthly spend limit** in the Console. | Every Claude call (Sonnet 5.5 for research and structuring, Haiku 5.5 for ambiguous-input classification) **plus Anthropic's server-side web search and web fetch**. Web search is **billed per search on top of tokens**. |
-| `PORTAL_PASSWORD` | Optional | You choose it | Turns on the login page (one shared password, signed session cookie). Empty means no login. |
+| `PORTAL_PASSWORD` | Optional (required for `HOST` other than `127.0.0.1`) | You choose it | Turns on the login page (one shared password, signed session cookie). Empty means no login. Changing it signs out every existing session. |
+| `HOST` / `PORT` | Optional | Defaults `127.0.0.1` / `8000` | Address `start.sh` binds. A non-loopback `HOST` (e.g. `0.0.0.0`) needs `PORTAL_PASSWORD`, or `ALLOW_INSECURE_LAN=1` to accept the risk. |
 | `SESSION_SECRET` | Optional | e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | Cookie signing key. If empty, one is generated into `data/.session_secret`. Set `COOKIE_SECURE=true` behind HTTPS. |
 | `DATABASE_URL` | Optional | Supabase: project's **Connect** panel / database settings → connection string, written as `postgresql+psycopg://user:pass@host:5432/db` | Use Postgres instead of the default SQLite file (`data/portal.db`). Also install the driver: `pip install "psycopg[binary]"`. Tables are created on startup. There are no migrations yet. |
 
@@ -192,10 +193,12 @@ The top 3 contacts per company need a score of 5 or more. **Outreach priority:**
 |---|---|---|
 | **Verified** | The exact address appears verbatim in retrieved text **on the company's own domain**, e.g. an official team page | green |
 | **Publicly listed but unverified** | The exact address appears verbatim on another public source, such as a conference page, news article or directory | amber |
-| **Estimated** | No published address. The email was built from the company's email pattern, which a real published address at the same domain proves. The pattern and its evidence URL are stored. | orange |
+| **Estimated** | No published address. The email was built from the company's email pattern, which a real published address on the company's own domain proves (free-mail addresses such as Gmail never count). The pattern and its evidence URL are stored. | orange |
 | **Not available** | Nothing found. No address is stored. | gray |
 
-Phone numbers are stored only if they are business numbers that appear verbatim on the company's own site.
+"Verbatim" means the complete address is found in the text: `a.sharma@acme.com` is not proven by `a.sharma@acme.com.au`, nor `verma@acme.com` by `rverma@acme.com`.
+
+Phone numbers are stored only if they are business numbers published on the company's own site: the digits must match a number on the page exactly (only a country code such as +91 / leading 0 may differ, and dates are never read as numbers), and they are stored as the page shows them.
 
 ### 5. Excel export
 
@@ -213,9 +216,9 @@ An empty database still exports five header-only sheets.
 
 ## Data integrity and compliance
 
-- **No fabrication.** Every stored company, contact and opportunity cites at least one source that Claude's tools actually retrieved in that job. URLs that are not in the ledger are dropped. A person is stored only if a source shows them in the role. Emails are never invented (see the statuses above). "Currently Open" needs non-LinkedIn evidence, and past deadlines force "Closed". Unknown values stay empty.
+- **No fabrication.** Every stored company, contact and opportunity cites at least one source that Claude's tools actually retrieved in that job. URLs that are not in the ledger are dropped. A person is stored only if a cited source shows them in the role **and names them** (first and last name, accents and case ignored); a LinkedIn profile is attached only if it matches their last name. Emails are never invented (see the statuses above). An opening whose title doesn't appear in its source is "Unverified"; "Currently Open" needs non-LinkedIn evidence, and past deadlines force "Closed". A company shows **Actively hiring interns** only while at least one evidenced open (or not-yet-open) relevant internship exists; otherwise the hiring status is Unknown, and re-research resets an unsupported stored status (unless you locked it). Unknown values stay empty.
 - **Provenance.** Each record keeps its source URLs (per field, with snippet and retrieval time), contacts keep a last-verified date, and internships keep a last-checked date (flagged "stale" when old). Field-level edit history is kept for every record.
-- **LinkedIn is never scraped.** `linkedin.com` and `lnkd.in` are blocked for web fetch. Profiles are discovered only from public search results, and submitted LinkedIn URLs are parsed and searched for, never fetched. Contact-data brokers (RocketReach, ZoomInfo, Apollo, Lusha, …) are blocked for both search and fetch, and Glassdoor is blocked for fetch. No logins or anti-bot protections are bypassed.
+- **LinkedIn is never scraped.** `linkedin.com`, `www.linkedin.com` and `lnkd.in` are always blocked for web fetch (hard-coded; the env lists can add domains but not remove these). Profiles are discovered only from public search results, and submitted LinkedIn URLs are parsed and searched for, never fetched. Contact-data brokers (RocketReach, ZoomInfo, Apollo, Lusha, …) are blocked for both search and fetch, and Glassdoor is blocked for fetch. No logins or anti-bot protections are bypassed.
 - **Web content is untrusted.** Prompts ignore instructions embedded in pages, outputs are schema-constrained and validated, and reports are rendered as plain text.
 - **No emails are sent without approval.** The MVP sends no email at all. In the future Gmail phase, the app creates drafts in Gmail and nothing is sent without explicit per-email approval. Follow-ups also need approval and stop on a reply, decline, opt-out or bounce. **Do not contact** is always respected.
 - **No demo data.** Mocked Claude responses exist only in `backend/tests/`.
@@ -279,11 +282,11 @@ npm run build                 # typecheck + production build into dist/
 
 | Overview | Research Workspace |
 |---|---|
-| ![Overview dashboard](docs/screenshots/overview.png) | ![Research workspace](docs/screenshots/research.png) |
+| ![Overview dashboard](docs/screenshots/overview.png) | ![Research workspace](docs/screenshots/research-workspace.png) |
 
 | Internship Tracker | Settings |
 |---|---|
-| ![Internship tracker](docs/screenshots/internships.png) | ![Settings page](docs/screenshots/settings.png) |
+| ![Internship tracker](docs/screenshots/internship-tracker.png) | ![Settings page](docs/screenshots/settings.png) |
 
 <img src="docs/screenshots/overview-mobile.png" alt="Overview on mobile" width="320">
 

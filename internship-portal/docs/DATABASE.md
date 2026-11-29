@@ -515,7 +515,7 @@ All functions live in `backend/app/services/normalize.py` and are pure, so they 
 2. Lowercase scheme and host, strip `www.`, drop the default port, drop the fragment.
 3. Remove query params whose lowercase key is in `{utm_source, utm_medium, utm_campaign, utm_term, utm_content, gclid, fbclid, ref, refid, trk, trackingid, src, source, lipi, origin}`. Sort the remaining params.
 4. Strip a trailing `/` (except for the root path).
-5. LinkedIn canonical forms: `/in/{slug}` → `https://linkedin.com/in/{slug}` (lowercase slug, no query). `/jobs/view/{anything-}{id}` or `?currentJobId={id}` → `https://linkedin.com/jobs/view/{id}`.
+5. LinkedIn canonical forms: `/in/{slug}` → `https://linkedin.com/in/{slug}` (lowercase slug, no query). Old-style `/pub/{name}/{a}/{b}/{c}` keeps its whole identity: slug `pub/{name}/{a}/{b}/{c}` → `https://linkedin.com/pub/{name}/{a}/{b}/{c}` (namesakes stay apart; `/pub/dir/…` is a directory, not a profile). `/jobs/view/{anything-}{id}` or `?currentJobId={id}` → `https://linkedin.com/jobs/view/{id}`.
 
 The canonical **stored** `contacts.linkedin_url` is `https://www.linkedin.com/in/{slug}` (with `www.`, for clickability). The normalized form is used only for comparison.
 
@@ -536,7 +536,7 @@ Only posting-specific URLs become `opportunities.application_url_key`.
 4. Otherwise create a new company. Same normalized name with a **different** non-null domain counts as a different company. This is why `normalized_name` is not unique.
 
 **Contact match** (scoped to the matched company, except rule 1):
-1. Incoming `linkedin_slug` is not null and any contact (any company) has the same slug: match. If that contact's `company_id` differs, update it (a job change) and record it in `field_changes`.
+1. Incoming `linkedin_slug` is not null and a contact has the same slug: match if it is in the same company, or — across companies — only if the names also match (equal `normalized_name`, or same first and last token). A cross-company match updates `company_id` (a job change), records it in `field_changes` and adds a job warning. A slug owned by a differently named contact is not a match: the incoming person is matched/created without the LinkedIn URL and a warning names the existing owner.
 2. A contact in the same company has the same `normalized_name` **and** (no `linkedin_slug` on either side, **or** equal slugs): match.
 3. Otherwise create. Two people with the same name and **different** slugs stay separate.
 
@@ -556,11 +556,11 @@ Only posting-specific URLs become `opportunities.application_url_key`.
 | Rule | Behaviour |
 |---|---|
 | Empty incoming | `None`, `""`, `[]` and enum `unknown` never overwrite an existing value. |
-| Locked fields | Fields in `existing.locked_fields` are skipped entirely. |
+| Locked fields | Fields in `existing.locked_fields` are skipped entirely. Derived fields are not recomputed while their parent is locked: company `normalized_name` (← `name`) and `domain` (← `website`), contact `normalized_name` (← `full_name`) and `linkedin_slug` (← `linkedin_url`), opportunity `normalized_title` (← `title`) and `application_url_key` (← `application_url`). Editing a company's website locks `domain` too. |
 | User-owned fields | `notes`, `outreach_status`, `last_contacted_on`, `next_follow_up_on` and `application_status` are never written by research. |
 | Scalars / text | A non-empty incoming value that differs replaces the existing one. One `field_changes` row (`research`) is written. |
 | JSON lists | Ordered union with case-insensitive, whitespace-trimmed dedupe. Existing items come first, then new ones. Capped at 30 items (5 for `recent_announcements` / `recruitment_updates`, newest first by `date`). A change row is written only if the list grew. |
-| Weak vs strong status | Opportunity `status`: an incoming `unverified` never replaces an existing confirmed status (`currently_open`, `not_yet_open`, `closed`, `networking_only`). Company `hiring_status`: an incoming `unknown` is ignored. `last_checked_at` updates only when incoming status ≠ `unverified`. |
+| Weak vs strong status | Opportunity `status`: an incoming `unverified` never replaces an existing confirmed status (`currently_open`, `not_yet_open`, `closed`, `networking_only`). Company `hiring_status`: an incoming `unknown` is ignored; instead, after each save the stored value is reconciled against saved evidence (RESEARCH_ENGINE.md F6) and set back to `unknown` (system change row) when nothing supports it any more, unless locked. `last_checked_at` updates only when incoming status ≠ `unverified`. |
 | Deadline passed | After merge, if `status='currently_open'` and `deadline < today` (APP_TIMEZONE), set `status='closed'` (`system` change). |
 | Email | Rank `verified`=4 > `public_unverified`=3 > `estimated`=2 > `not_available`=1. Incoming replaces existing only if incoming rank ≥ existing rank. If ranks are equal and addresses differ, keep the existing one and add a job warning ("Conflicting email for X; kept existing"). Phone follows the same rules (no `estimated`). |
 | Scores | `relevance_score`, `domain_fit_score` and their explanations are overwritten by each new research (unless locked). `priority_score`, `recommended_rank`, `outreach_priority` and `shortlisted` are recomputed after every merge (`system` change rows) unless locked. |

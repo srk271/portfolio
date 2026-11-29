@@ -9,13 +9,17 @@ BACKEND="$ROOT/backend"
 FRONTEND="$ROOT/frontend"
 VENV="$BACKEND/.venv"
 
-# Load internship-portal/.env (if present) into the environment.
+# Load internship-portal/.env (if present) into the environment. HOST/PORT given on the command line win.
+CLI_HOST="${HOST-}"
+CLI_PORT="${PORT-}"
 if [ -f "$ROOT/.env" ]; then
   set -a
   # shellcheck disable=SC1091
   . "$ROOT/.env"
   set +a
 fi
+[ -n "$CLI_HOST" ] && HOST="$CLI_HOST"
+[ -n "$CLI_PORT" ] && PORT="$CLI_PORT"
 
 # Bind address and port (overridable from the environment or .env).
 HOST="${HOST:-127.0.0.1}"
