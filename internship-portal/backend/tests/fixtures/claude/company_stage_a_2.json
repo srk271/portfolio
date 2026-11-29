@@ -1,0 +1,26 @@
+{
+  "id": "msg_test_a2",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "content": [
+    {"type": "server_tool_use", "id": "srvtoolu_a03", "name": "web_search",
+     "input": {"query": "Example Capital Advisors India office"},
+     "caller": {"type": "code_execution_20260120", "tool_id": "srvtoolu_cx1"}},
+    {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_a03",
+     "caller": {"type": "code_execution_20260120", "tool_id": "srvtoolu_cx1"},
+     "content": {"type": "web_search_tool_result_error", "error_code": "too_many_requests"}},
+    {"type": "text", "text": "# COMPANY RESEARCH REPORT\n## 1. Target resolution\n- Resolution: RESOLVED\n- The input refers to: a Mumbai M&A boutique.\n\n## 2. Company profile\n- Official name: Example Capital Advisors Pvt. Ltd.\n- Description: "},
+    {"type": "text", "text": "Example Capital Advisors is a Mumbai-based mid-market M&A advisory boutique.",
+     "citations": [{"type": "web_search_result_location", "url": "https://www.examplecapital.test/",
+                    "title": "Example Capital Advisors | Mid-market M&A advisory",
+                    "cited_text": "Example Capital Advisors is a Mumbai-based mid-market M&A advisory boutique.",
+                    "encrypted_index": "idx-1"}]},
+    {"type": "text", "text": "\n- Careers page: https://www.examplecapital.test/careers\n- Press: https://news.unretrieved.test/story.\n\n## 4. Opportunities\n### Opportunity 1: Summer Analyst Programme 2027 – M&A\n- Status: OPEN\n- Status evidence: \"Applications close on 15 January 2027.\" [https://www.examplecapital.test/careers]\n\n## 6. Similar companies\n- Similar Co Partners — https://www.similarco.test — boutique investment bank [https://www.similarco.test/]"}
+  ],
+  "usage": {"input_tokens": 400, "output_tokens": 1500, "cache_creation_input_tokens": 300,
+            "cache_read_input_tokens": 900, "server_tool_use": {"web_search_requests": 1, "web_fetch_requests": 0}}
+}

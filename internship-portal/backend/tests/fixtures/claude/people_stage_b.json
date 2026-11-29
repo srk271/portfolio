@@ -1,0 +1,30 @@
+{
+  "id": "msg_test_b1",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "content": [
+    {"type": "server_tool_use", "id": "srvtoolu_b01", "name": "web_search",
+     "input": {"query": "site:linkedin.com/in \"Example Capital Advisors\" Associate Mumbai"}},
+    {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_b01", "content": [
+      {"type": "web_search_result", "url": "https://www.linkedin.com/in/priya-mehta-3b1a92",
+       "title": "Priya Mehta - Associate - Example Capital Advisors | LinkedIn", "encrypted_content": "enc-4",
+       "page_age": null}
+    ]},
+    {"type": "server_tool_use", "id": "srvtoolu_b02", "name": "web_fetch",
+     "input": {"url": "https://www.examplecapital.test/team"}},
+    {"type": "web_fetch_tool_result", "tool_use_id": "srvtoolu_b02", "content": {
+      "type": "web_fetch_result", "url": "https://www.examplecapital.test/team",
+      "retrieved_at": "2026-11-28T09:05:00Z",
+      "content": {"type": "document", "title": "Our Team | Example Capital Advisors",
+                  "source": {"type": "text", "media_type": "text/plain",
+                             "data": "Our team\nRahul Shah — Vice President, M&A, Mumbai. Email: rahul.shah@examplecapital.test\nAnita Rao — Director, Corporate Finance, Mumbai.\nMumbai office: +91 22 4000 1234"}}
+    }},
+    {"type": "text", "text": "# PEOPLE RESEARCH REPORT\n## Company: Example Capital Advisors (https://www.examplecapital.test)\n## Email pattern\n- Pattern: first.last@examplecapital.test\n- Proof: rahul.shah@examplecapital.test [https://www.examplecapital.test/team]\n## People\n### Person 1: Rahul Shah\n- Current title: Vice President, M&A\n### Person 2: Priya Mehta\n- Evidence of current role: [https://www.linkedin.com/in/priya-mehta-3b1a92]\n- Email: priya.mehta@examplecapital.test — ESTIMATED from pattern"}
+  ],
+  "usage": {"input_tokens": 900, "output_tokens": 1100, "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 1200, "server_tool_use": {"web_search_requests": 1, "web_fetch_requests": 1}}
+}
