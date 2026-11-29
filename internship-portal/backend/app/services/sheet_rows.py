@@ -187,8 +187,8 @@ def outreach_sheet(session: Session, tz: ZoneInfo) -> SheetData:
             marker = "NOTE" if kind == "note" else ("IN" if str(getattr(m.direction, "value", m.direction)) == "inbound"
                                                    else "OUT")
             text = m.subject or (m.body or "")[:80]
-            history.append(f"{_local_date(m.occurred_at, tz).isoformat()} {marker} "
-                           f"{MESSAGE_KIND_LABELS.get(kind, kind)}: {text}")
+            line = f"{_local_date(m.occurred_at, tz).isoformat()} {marker} {MESSAGE_KIND_LABELS.get(kind, kind)}"
+            history.append(f"{line}: {text}" if text else line)
         action = t.next_action or ""
         if t.next_action_due_on:
             action += f" (due {t.next_action_due_on.isoformat()})"

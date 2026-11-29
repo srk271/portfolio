@@ -696,7 +696,6 @@ class Pipeline:
         job.model = ctx.main_model or job.model
         job.finished_at = utcnow()
         job.heartbeat_at = utcnow()
-        job.worker_id = job.worker_id
         return counts
 
     def _queue_item_after(self, s: Session, status: JobStatus) -> None:
@@ -732,8 +731,6 @@ class Pipeline:
             job.progress_percent = 100
             job.current_step = JobStep.finalize
             job.current_message = "Done"
-            if self.primary_id:
-                job.target_company_id = job.target_company_id or None
             self._queue_item_after(s, status)
             log_activity(s, ActivityKind.job_finished,
                          f"{self.job.input_text[:200]} — {JOB_STATUS_LABELS[status.value]}: {counts['companies']} "

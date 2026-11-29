@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import utcnow
@@ -25,7 +25,6 @@ from app.models import (
 from app.models.enums import (
     ACTIVE_JOB_STATUSES,
     EntityType,
-    JobStatus,
     OpportunityStatus,
     QueueStatus,
     VerificationStatus,
@@ -370,5 +369,3 @@ def thread_detail(session: Session, t: OutreachThread) -> dict:
     data["messages"] = [message_out(m) for m in msgs]
     return data
 
-
-_ = (and_, JobStatus)

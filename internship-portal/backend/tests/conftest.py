@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import Callable
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from app.config import Settings
 from app.db import create_all, make_engine, make_session_factory
 from app.main import create_app
-from app.models import ResearchJob
 from app.models.enums import JobOrigin
 from app.research.classifier import classify_rule, provisional
 from app.research.pipeline import run_job

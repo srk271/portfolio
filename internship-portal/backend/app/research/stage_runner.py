@@ -28,7 +28,6 @@ def run_research_stage(ctx: JobContext, stage: JobStep, system: str, user_text: 
     responses: list[Any] = []
     start, end = progress_range
     handler = ctx.progress_handler(stage, start, end, max_searches + max_fetches)
-    completed = False
     for i in range(settings.research_max_continuations + 1):
         try:
             ctx.checkpoint()
@@ -58,11 +57,9 @@ def run_research_stage(ctx: JobContext, stage: JobStep, system: str, user_text: 
             continue
         if stop == "max_tokens":
             ctx.warn(f"{stage}: report truncated at max_tokens", stage, degrade=True)
-        completed = True
         break
     else:
         ctx.warn(f"{stage}: stopped after {settings.research_max_continuations} continuations", stage, degrade=True)
-    _ = completed
     stats = ctx.ledger.ingest(responses, str(stage))
     if stats.searches and stats.search_errors == stats.searches:
         ctx.warn(f"{stage}: all web searches failed", stage, degrade=True)

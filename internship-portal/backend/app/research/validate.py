@@ -465,9 +465,26 @@ def validate_pattern(ex: PeopleExtraction, v: VContext) -> EmailPattern | None:
                         snippet=_snippet(e, example))
 
 
-def apply_pattern(pattern: str, full_name: str) -> str | None:
-    tokens = [re.sub(r"[^a-z]", "", t) for t in normalize_person_name(full_name).split()]
+_HONORIFICS = {"mr", "ms", "mrs", "dr", "ca", "cfa"}
+_CREDENTIALS = {"cfa", "ca", "frm", "mba", "cpa", "acca", "phd"}
+
+
+def name_tokens(full_name: str) -> list[str]:
+    """ASCII-fold, lowercase, split on whitespace/commas, keep letters only per token (so 'Ver-ma' -> 'verma')."""
+    import unicodedata
+
+    folded = "".join(c for c in unicodedata.normalize("NFKD", full_name or "") if not unicodedata.combining(c))
+    tokens = [re.sub(r"[^a-z]", "", t) for t in re.split(r"[\s,]+", folded.lower())]
     tokens = [t for t in tokens if t]
+    while len(tokens) > 1 and tokens[0] in _HONORIFICS:
+        tokens = tokens[1:]
+    while len(tokens) > 1 and tokens[-1] in _CREDENTIALS:
+        tokens = tokens[:-1]
+    return tokens
+
+
+def apply_pattern(pattern: str, full_name: str) -> str | None:
+    tokens = name_tokens(full_name)
     if not tokens:
         return None
     needs_last = "{last}" in pattern or "{l}" in pattern
