@@ -36,8 +36,7 @@ export function ContactTable({ contacts, sort, onSort, showCompany = true }: Con
           <tr>
             <Header field="full_name" label="Name" sort={sort} onSort={onSort} />
             {showCompany && <Header field="company_name" label="Company" sort={sort} onSort={onSort} />}
-            <Header field="designation" label="Designation" sort={sort} onSort={onSort} />
-            <TH>Department</TH>
+            <Header field="designation" label="Designation / department" sort={sort} onSort={onSort} />
             <TH>
               <span className="sr-only">LinkedIn</span>
               <span aria-hidden="true">in</span>
@@ -73,8 +72,10 @@ export function ContactTable({ contacts, sort, onSort, showCompany = true }: Con
                   </Link>
                 </TD>
               )}
-              <TD className="max-w-56 min-w-40">{c.designation ?? <Muted />}</TD>
-              <TD className="min-w-32">{c.department ?? <Muted />}</TD>
+              <TD className="max-w-56 min-w-40">
+                {c.designation ?? <Muted />}
+                {c.department && <p className="text-xs text-zinc-500 dark:text-zinc-400">{c.department}</p>}
+              </TD>
               <TD className="px-1">
                 <LinkedInLink href={c.linkedin_url} name={c.full_name} />
               </TD>

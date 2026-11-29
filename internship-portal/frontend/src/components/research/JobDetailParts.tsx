@@ -51,7 +51,7 @@ export function JobUsagePanel({ usage }: { usage: JobUsage }) {
   return (
     <DefinitionList
       items={[
-        { label: "Model", value: usage.model ? <code className="font-mono text-xs">{usage.model}</code> : null },
+        { label: "Model", value: usage.model ? <code className="font-mono text-xs">{usage.model}</code> : null, wide: true },
         { label: "Estimated cost", value: formatCost(usage.estimated_cost_usd) },
         { label: "Input tokens", value: formatNumber(usage.input_tokens) },
         { label: "Output tokens", value: formatNumber(usage.output_tokens) },

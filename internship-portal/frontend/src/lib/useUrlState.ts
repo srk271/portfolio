@@ -109,5 +109,14 @@ export function useUrlState<D extends UrlDefaults>(defaults: D, prefix = "") {
     [state, defs],
   );
 
-  return { state, setState, reset, isFiltered };
+  /** Number of non-default filters other than page, sort and the search box (for "Filters (n)" badges). */
+  const activeCount = useMemo(
+    () =>
+      Object.entries(state as Record<string, Primitive>).filter(
+        ([key, value]) => key !== "page" && key !== "sort" && key !== "q" && !isDefault(value, defs[key]),
+      ).length,
+    [state, defs],
+  );
+
+  return { state, setState, reset, isFiltered, activeCount };
 }

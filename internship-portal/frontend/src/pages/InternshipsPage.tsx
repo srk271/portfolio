@@ -4,6 +4,7 @@ import { APPLICATION_STATUS_LABELS, DOMAIN_GROUP_LABELS, DOMAIN_LABELS, OPPORTUN
 import type { DomainGroup, OpportunityDomain, OpportunityStatus } from "@/api/types";
 import { ALL_DOMAINS, DOMAIN_GROUP_DOMAINS } from "@/lib/constants";
 import { useUrlState } from "@/lib/useUrlState";
+import { FilterPanel } from "@/components/common/FilterPanel";
 import { MultiSelect } from "@/components/common/MultiSelect";
 import { Pagination } from "@/components/common/Pagination";
 import { QueryView } from "@/components/common/QueryView";
@@ -46,7 +47,7 @@ const SORT_OPTIONS = [
 ];
 
 export default function InternshipsPage() {
-  const { state, setState, reset, isFiltered } = useUrlState({
+  const { state, setState, reset, isFiltered, activeCount } = useUrlState({
     q: "",
     domain_group: [] as string[],
     domain: [] as string[],
@@ -123,11 +124,13 @@ export default function InternshipsPage() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <div className="space-y-4 p-4 sm:p-5">
-          <fieldset>
+      <FilterPanel
+        activeCount={activeCount}
+        header={
+          <fieldset className="min-w-0">
             <legend className="mb-2 text-xs font-medium text-zinc-600 dark:text-zinc-400">Domain</legend>
-            <div className="flex flex-wrap gap-2">
+            {/* One scrollable row on phones, wrapping on larger screens. */}
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-thin sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
               <Chip selected={noDomainFilter} onClick={() => setState({ domain: [], domain_group: [] })}>
                 All domains
               </Chip>
@@ -138,7 +141,7 @@ export default function InternshipsPage() {
               ))}
               <Select
                 aria-label="Add another domain"
-                className="w-44"
+                className="w-44 shrink-0"
                 size="sm"
                 placeholder="+ More domains"
                 options={moreDomainOptions}
@@ -149,50 +152,16 @@ export default function InternshipsPage() {
               />
             </div>
           </fieldset>
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SearchInput
-              className="sm:col-span-2"
-              label="Search internships"
-              placeholder="Search title, company, location or description"
-              value={state.q}
-              onChange={(q) => setState({ q }, { replace: true })}
-            />
-            <MultiSelect
-              label="Status"
-              allText="Any status"
-              options={optionsFrom(OPPORTUNITY_STATUS_LABELS).map((o) => ({ ...o, count: statusCounts.get(o.value) }))}
-              value={state.status}
-              onChange={(status) => setState({ status })}
-            />
-            <Select aria-label="Sort internships" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
-            <MultiSelect
-              label="Season"
-              options={optionsFrom(SEASON_LABELS).map((o) => ({ ...o, count: seasonCounts.get(o.value) }))}
-              value={state.season}
-              onChange={(season) => setState({ season })}
-            />
-            <MultiSelect
-              label="Application"
-              options={optionsFrom(APPLICATION_STATUS_LABELS)}
-              value={state.application_status}
-              onChange={(application_status) => setState({ application_status })}
-            />
-            <div className="grid grid-cols-2 gap-3 sm:col-span-2">
-              <div className="min-w-0">
-                <Label htmlFor="deadline-from" className="sr-only">
-                  Deadline from
-                </Label>
-                <Input id="deadline-from" type="date" title="Deadline from" value={state.deadline_from} onChange={(e) => setState({ deadline_from: e.target.value })} />
-              </div>
-              <div className="min-w-0">
-                <Label htmlFor="deadline-to" className="sr-only">
-                  Deadline to
-                </Label>
-                <Input id="deadline-to" type="date" title="Deadline to" value={state.deadline_to} onChange={(e) => setState({ deadline_to: e.target.value })} />
-              </div>
-            </div>
-          </div>
+        }
+        search={
+          <SearchInput
+            label="Search internships"
+            placeholder="Search title, company, location or description"
+            value={state.q}
+            onChange={(q) => setState({ q }, { replace: true })}
+          />
+        }
+        footer={
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Toggle
               checked={state.show_hidden}
@@ -206,13 +175,43 @@ export default function InternshipsPage() {
               </Button>
             )}
           </div>
-          {(state.deadline_from || state.deadline_to) && (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Deadline between {state.deadline_from || "any"} and {state.deadline_to || "any"}.
-            </p>
-          )}
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <MultiSelect
+            label="Status"
+            allText="Any status"
+            options={optionsFrom(OPPORTUNITY_STATUS_LABELS).map((o) => ({ ...o, count: statusCounts.get(o.value) }))}
+            value={state.status}
+            onChange={(status) => setState({ status })}
+          />
+          <MultiSelect
+            label="Season"
+            options={optionsFrom(SEASON_LABELS).map((o) => ({ ...o, count: seasonCounts.get(o.value) }))}
+            value={state.season}
+            onChange={(season) => setState({ season })}
+          />
+          <MultiSelect
+            label="Application"
+            options={optionsFrom(APPLICATION_STATUS_LABELS)}
+            value={state.application_status}
+            onChange={(application_status) => setState({ application_status })}
+          />
+          <Select aria-label="Sort internships" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
+          <div className="flex min-w-0 items-center gap-2 sm:col-span-2">
+            <Label htmlFor="deadline-from" className="shrink-0">
+              Deadline from
+            </Label>
+            <Input id="deadline-from" type="date" value={state.deadline_from} onChange={(e) => setState({ deadline_from: e.target.value })} />
+          </div>
+          <div className="flex min-w-0 items-center gap-2 sm:col-span-2">
+            <Label htmlFor="deadline-to" className="shrink-0">
+              to
+            </Label>
+            <Input id="deadline-to" type="date" value={state.deadline_to} onChange={(e) => setState({ deadline_to: e.target.value })} />
+          </div>
         </div>
-      </Card>
+      </FilterPanel>
 
       <Card>
         <QueryView query={query} loading={<TableSkeleton rows={8} columns={8} />} errorClassName="m-4">

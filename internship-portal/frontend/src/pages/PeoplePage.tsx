@@ -3,6 +3,7 @@ import { useContactFacets, useContacts } from "@/api/hooks/useContacts";
 import { OUTREACH_PRIORITY_LABELS, OUTREACH_STATUS_LABELS, ROLE_CATEGORY_LABELS, VERIFICATION_LABELS } from "@/api/labels";
 import { useUrlState } from "@/lib/useUrlState";
 import { ContactTable } from "@/components/contacts/ContactTable";
+import { FilterPanel } from "@/components/common/FilterPanel";
 import { MultiSelect } from "@/components/common/MultiSelect";
 import { Pagination } from "@/components/common/Pagination";
 import { QueryView } from "@/components/common/QueryView";
@@ -33,7 +34,7 @@ function withCounts<V extends string>(labels: Record<V, string>, facets: { value
 }
 
 export default function PeoplePage() {
-  const { state, setState, reset, isFiltered } = useUrlState({
+  const { state, setState, reset, isFiltered, activeCount } = useUrlState({
     q: "",
     role_category: [] as string[],
     department: "",
@@ -68,63 +69,17 @@ export default function PeoplePage() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <div className="space-y-3 p-4 sm:p-5">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SearchInput
-              className="sm:col-span-2"
-              label="Search contacts"
-              placeholder="Search name, designation, department, company or email"
-              value={state.q}
-              onChange={(q) => setState({ q }, { replace: true })}
-            />
-            <MultiSelect
-              label="Designation"
-              options={withCounts(ROLE_CATEGORY_LABELS, facets.data?.role_categories)}
-              value={state.role_category}
-              onChange={(role_category) => setState({ role_category })}
-            />
-            <div className="min-w-0">
-              <Input
-                aria-label="Department contains"
-                placeholder="Department contains…"
-                list="department-suggestions"
-                defaultValue={state.department}
-                key={state.department}
-                onBlur={(e) => setState({ department: e.target.value.trim() })}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") setState({ department: (e.target as HTMLInputElement).value.trim() });
-                }}
-              />
-              <datalist id="department-suggestions">
-                {departments.map((d) => (
-                  <option key={d.value} value={d.value} />
-                ))}
-              </datalist>
-            </div>
-            <MultiSelect
-              label="Email"
-              options={withCounts(VERIFICATION_LABELS, facets.data?.email_statuses)}
-              value={state.email_status}
-              onChange={(email_status) => setState({ email_status })}
-            />
-            <MultiSelect
-              label="Outreach"
-              options={withCounts(OUTREACH_STATUS_LABELS, facets.data?.outreach_statuses)}
-              value={state.outreach_status}
-              onChange={(outreach_status) => setState({ outreach_status })}
-            />
-            <MultiSelect
-              label="Priority"
-              options={optionsFrom(OUTREACH_PRIORITY_LABELS)}
-              value={state.outreach_priority}
-              onChange={(outreach_priority) => setState({ outreach_priority })}
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <Select aria-label="Minimum relevance" options={MIN_RELEVANCE} value={state.min_relevance} onChange={(e) => setState({ min_relevance: e.target.value })} />
-              <Select aria-label="Sort contacts" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
-            </div>
-          </div>
+      <FilterPanel
+        activeCount={activeCount}
+        search={
+          <SearchInput
+            label="Search contacts"
+            placeholder="Search name, designation, department, company or email"
+            value={state.q}
+            onChange={(q) => setState({ q }, { replace: true })}
+          />
+        }
+        footer={
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
               <Toggle checked={state.top_only} onChange={(top_only) => setState({ top_only })} label="Top-3 only" />
@@ -137,8 +92,55 @@ export default function PeoplePage() {
               </Button>
             )}
           </div>
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <MultiSelect
+            label="Designation"
+            options={withCounts(ROLE_CATEGORY_LABELS, facets.data?.role_categories)}
+            value={state.role_category}
+            onChange={(role_category) => setState({ role_category })}
+          />
+          <div className="min-w-0">
+            <Input
+              aria-label="Department contains"
+              placeholder="Department contains…"
+              list="department-suggestions"
+              defaultValue={state.department}
+              key={state.department}
+              onBlur={(e) => setState({ department: e.target.value.trim() })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") setState({ department: (e.target as HTMLInputElement).value.trim() });
+              }}
+            />
+            <datalist id="department-suggestions">
+              {departments.map((d) => (
+                <option key={d.value} value={d.value} />
+              ))}
+            </datalist>
+          </div>
+          <MultiSelect
+            label="Email"
+            options={withCounts(VERIFICATION_LABELS, facets.data?.email_statuses)}
+            value={state.email_status}
+            onChange={(email_status) => setState({ email_status })}
+          />
+          <MultiSelect
+            label="Outreach"
+            options={withCounts(OUTREACH_STATUS_LABELS, facets.data?.outreach_statuses)}
+            value={state.outreach_status}
+            onChange={(outreach_status) => setState({ outreach_status })}
+          />
+          <MultiSelect
+            label="Priority"
+            options={optionsFrom(OUTREACH_PRIORITY_LABELS)}
+            value={state.outreach_priority}
+            onChange={(outreach_priority) => setState({ outreach_priority })}
+          />
+          <Select aria-label="Minimum relevance" options={MIN_RELEVANCE} value={state.min_relevance} onChange={(e) => setState({ min_relevance: e.target.value })} />
+          <Select aria-label="Sort contacts" className="sm:col-span-2" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
         </div>
-      </Card>
+      </FilterPanel>
 
       <Card>
         <QueryView query={query} loading={<TableSkeleton rows={8} columns={8} />} errorClassName="m-4">

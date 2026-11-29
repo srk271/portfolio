@@ -16,10 +16,11 @@ function ActiveJobsIndicator() {
       to="/research"
       className="inline-flex h-8 items-center gap-1.5 rounded-full bg-sky-50 px-3 text-xs font-medium text-sky-800 ring-1 ring-sky-200 ring-inset hover:bg-sky-100 dark:bg-sky-400/10 dark:text-sky-300 dark:ring-sky-400/30"
       aria-label={`${count} research ${count === 1 ? "job" : "jobs"} running or queued. Open Research Workspace.`}
+      title="Research jobs running or queued"
     >
       <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
       <span className="tabular-nums">{count}</span>
-      <span>running</span>
+      <span>active</span>
     </Link>
   );
 }

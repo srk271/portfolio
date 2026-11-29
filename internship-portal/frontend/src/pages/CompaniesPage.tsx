@@ -3,6 +3,7 @@ import { useCompanies, useCompanyFacets } from "@/api/hooks/useCompanies";
 import { HIRING_STATUS_LABELS, INDIA_PRESENCE_LABELS, RESEARCH_DEPTH_LABELS } from "@/api/labels";
 import { useUrlState } from "@/lib/useUrlState";
 import { CompanyTable } from "@/components/companies/CompanyTable";
+import { FilterPanel } from "@/components/common/FilterPanel";
 import { MultiSelect } from "@/components/common/MultiSelect";
 import { Pagination } from "@/components/common/Pagination";
 import { QueryView } from "@/components/common/QueryView";
@@ -31,7 +32,7 @@ const MIN_PRIORITY_OPTIONS = [
 ];
 
 export default function CompaniesPage() {
-  const { state, setState, reset, isFiltered } = useUrlState({
+  const { state, setState, reset, isFiltered, activeCount } = useUrlState({
     q: "",
     industry: [] as string[],
     hiring_status: [] as string[],
@@ -68,40 +69,17 @@ export default function CompaniesPage() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <div className="space-y-3 p-4 sm:p-5">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <SearchInput
-              className="sm:col-span-2"
-              label="Search companies"
-              placeholder="Search name, domain, industry or HQ"
-              value={state.q}
-              onChange={(q) => setState({ q }, { replace: true })}
-            />
-            <MultiSelect
-              label="Industry"
-              options={industryOptions}
-              value={state.industry}
-              onChange={(industry) => setState({ industry })}
-              emptyText={facets.isError ? "Couldn't load industries" : "No industries yet"}
-            />
-            <MultiSelect label="Hiring" options={hiringOptions} value={state.hiring_status} onChange={(hiring_status) => setState({ hiring_status })} />
-            <MultiSelect label="India" options={indiaOptions} value={state.india_presence} onChange={(india_presence) => setState({ india_presence })} />
-            <Select
-              aria-label="Research depth"
-              options={depthOptions}
-              placeholder="Any research depth"
-              value={state.research_depth}
-              onChange={(e) => setState({ research_depth: e.target.value })}
-            />
-            <Select
-              aria-label="Minimum priority"
-              options={MIN_PRIORITY_OPTIONS}
-              value={state.min_priority}
-              onChange={(e) => setState({ min_priority: e.target.value })}
-            />
-            <Select aria-label="Sort companies" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
-          </div>
+      <FilterPanel
+        activeCount={activeCount}
+        search={
+          <SearchInput
+            label="Search companies"
+            placeholder="Search name, domain, industry or HQ"
+            value={state.q}
+            onChange={(q) => setState({ q }, { replace: true })}
+          />
+        }
+        footer={
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Toggle
               checked={state.has_open_opportunities}
@@ -114,8 +92,34 @@ export default function CompaniesPage() {
               </Button>
             )}
           </div>
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <MultiSelect
+            label="Industry"
+            options={industryOptions}
+            value={state.industry}
+            onChange={(industry) => setState({ industry })}
+            emptyText={facets.isError ? "Couldn't load industries" : "No industries yet"}
+          />
+          <MultiSelect label="Hiring" options={hiringOptions} value={state.hiring_status} onChange={(hiring_status) => setState({ hiring_status })} />
+          <MultiSelect label="India" options={indiaOptions} value={state.india_presence} onChange={(india_presence) => setState({ india_presence })} />
+          <Select
+            aria-label="Research depth"
+            options={depthOptions}
+            placeholder="Any research depth"
+            value={state.research_depth}
+            onChange={(e) => setState({ research_depth: e.target.value })}
+          />
+          <Select
+            aria-label="Minimum priority"
+            options={MIN_PRIORITY_OPTIONS}
+            value={state.min_priority}
+            onChange={(e) => setState({ min_priority: e.target.value })}
+          />
+          <Select aria-label="Sort companies" options={SORT_OPTIONS} value={state.sort} onChange={(e) => setState({ sort: e.target.value })} />
         </div>
-      </Card>
+      </FilterPanel>
 
       <Card>
         <QueryView query={query} loading={<TableSkeleton rows={8} columns={7} />} errorClassName="m-4">

@@ -18,7 +18,7 @@ import { useOverview } from "@/api/hooks/useOverview";
 import { DOMAIN_GROUP_LABELS, HIRING_STATUS_LABELS, INPUT_TYPE_LABELS } from "@/api/labels";
 import type { OverviewResponse } from "@/api/types";
 import { ErrorBanner, NotConfiguredBanner } from "@/components/common/Banners";
-import { Muted, RelativeTime, StatTile } from "@/components/common/Display";
+import { RelativeTime, StatTile } from "@/components/common/Display";
 import { QueryView } from "@/components/common/QueryView";
 import { ScoreBadge } from "@/components/common/ScoreBadge";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -341,10 +341,9 @@ export default function OverviewPage() {
       </div>
 
       {data.research.last_job_finished_at && (
-        <p className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-          <Clock className="size-3.5" aria-hidden="true" />
-          Last research finished <RelativeTime value={data.research.last_job_finished_at} />.
-          <Muted>Counts update live while jobs run.</Muted>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <Clock className="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />
+          Last research finished <RelativeTime value={data.research.last_job_finished_at} />. Counts refresh automatically while jobs run.
         </p>
       )}
     </div>

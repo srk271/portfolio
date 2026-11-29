@@ -133,9 +133,9 @@ function SimilarCompanies({ company, canResearch }: { company: CompanyDetail; ca
       ) : (
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
           {company.similar_companies.map((s) => (
-            <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <li key={s.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
               <div className="min-w-0">
-                <Link to={`/companies/${s.id}`} className="block truncate text-sm font-medium text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-400">
+                <Link to={`/companies/${s.id}`} className="block text-sm font-medium break-words text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-400">
                   {s.name}
                 </Link>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -406,9 +406,9 @@ function CompanyDetailView({ company }: { company: CompanyDetail }) {
             ) : (
               <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {company.recent_jobs.map((j) => (
-                  <li key={j.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                  <li key={j.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
                     <div className="min-w-0">
-                      <Link to={`/research/jobs/${j.id}`} className="block truncate text-sm font-medium text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-400">
+                      <Link to={`/research/jobs/${j.id}`} className="block font-mono text-sm font-medium text-zinc-900 hover:text-indigo-600 dark:text-zinc-100 dark:hover:text-indigo-400">
                         {j.display_id}
                       </Link>
                       <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
