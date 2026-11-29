@@ -28,7 +28,7 @@ import { Card, CardHeader } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
 import { ACTIVITY_KIND_LABELS, DOMAIN_GROUP_ORDER } from "@/lib/constants";
-import { formatCost, formatNumber } from "@/lib/format";
+import { formatCost, formatNumber, pluralize } from "@/lib/format";
 
 const iconCls = "size-4.5";
 
@@ -119,7 +119,9 @@ function StatGrid({ data }: { data: OverviewResponse }) {
         value={formatNumber(data.research.jobs_last_7_days)}
         icon={<Telescope className={iconCls} aria-hidden="true" />}
         to="/automation"
-        sublabel={`${formatCost(data.research.cost_last_7_days_usd)} est. · ${formatNumber(data.research.pending_queue_items)} queued suggestions`}
+        sublabel={`${
+          data.research.cost_last_7_days_usd === null ? "No spend yet" : `${formatCost(data.research.cost_last_7_days_usd)} est.`
+        } · ${pluralize(data.research.pending_queue_items, "queued suggestion")}`}
       />
     </div>
   );

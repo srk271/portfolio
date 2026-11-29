@@ -1,3 +1,4 @@
+import { JOB_STEP_LABELS } from "@/api/labels";
 import type * as T from "@/api/types";
 
 /**
@@ -119,3 +120,10 @@ export const ACCEPTED_INPUTS: { label: string; example: string }[] = [
   { label: "Job role title", example: "\"M&A Analyst Intern\"" },
   { label: "Free text", example: "a description of what you're looking for" },
 ];
+
+/** Progress caption: the live step while active; "Finished" / "Stopped during …" once terminal. */
+export function jobProgressLabel(job: Pick<T.ResearchJobSummary, "status" | "current_step">): string {
+  if (job.status === "succeeded" || job.status === "partial") return "Finished";
+  if (job.status === "failed" || job.status === "cancelled") return `Stopped during: ${JOB_STEP_LABELS[job.current_step]}`;
+  return JOB_STEP_LABELS[job.current_step];
+}

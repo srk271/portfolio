@@ -68,6 +68,7 @@ def test_error_envelope(client):
     r = client.get("/api/companies/12345")
     assert r.json() == {"error": {"code": "not_found", "message": "Company 12345 not found.",
                                   "details": {"resource": "company", "id": 12345}}}
+    assert client.get("/api/research/jobs/999").json()["error"]["message"] == "Research job 999 not found."
     r = client.post("/api/research/classify", content=b"x" * (256 * 1024 + 1),
                     headers={"content-type": "application/json"})
     assert r.status_code == 413 and r.json()["error"]["code"] == "payload_too_large"

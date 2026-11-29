@@ -24,6 +24,7 @@ def test_claim_is_atomic_and_ordered(session_factory):
     with session_factory() as s:
         job = s.get(ResearchJob, j1)
         assert job.status == "running" and job.attempts == 1 and job.worker_id == "w:1" and job.started_at
+        assert job.current_step == JobStep.classify  # a running job never shows "Waiting in queue"
 
 
 def test_startup_recovery_requeues_or_fails(session_factory, settings):

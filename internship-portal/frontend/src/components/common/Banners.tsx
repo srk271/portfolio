@@ -56,6 +56,8 @@ function errorTitle(error: unknown): string {
     if (error.code === "network_error" || error.status >= 500) return "Couldn't load data from the API";
     if (error.code === "not_found") return "Not found";
     if (error.code === "daily_limit_reached") return "Daily research limit reached";
+    if (error.code === "validation_error") return "Please check your input";
+    if (error.code === "conflict") return "This clashes with an existing record";
     return "Something went wrong";
   }
   return "Something went wrong";
@@ -74,6 +76,8 @@ export function ErrorBanner({ error, onRetry, retrying, title, className }: Erro
     return <NotConfiguredBanner message={error.message} className={className} />;
   }
   const details = isApiError(error) && error.code === "daily_limit_reached" ? error.details : null;
+  // Retrying a missing record can never succeed, so a 404 gets no Retry button.
+  const canRetry = onRetry && !(isApiError(error) && error.status === 404);
   const resetsAt = details && typeof details.resets_at === "string" ? details.resets_at : null;
   return (
     <Banner
@@ -81,7 +85,7 @@ export function ErrorBanner({ error, onRetry, retrying, title, className }: Erro
       title={title ?? errorTitle(error)}
       className={className}
       actions={
-        onRetry && (
+        canRetry && (
           <Button size="sm" onClick={onRetry} loading={retrying} icon={<RefreshCw className="size-3.5" aria-hidden="true" />}>
             Retry
           </Button>

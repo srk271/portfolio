@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { apiFetch, toQuery, type QueryParams } from "../client";
+import { apiFetch, isNotConfiguredError, toQuery, type QueryParams } from "../client";
 import { queryKeys } from "../queryKeys";
 import type {
   ClassifyResponse,
@@ -34,6 +34,13 @@ export function useCreateJobs() {
       void qc.invalidateQueries({ queryKey: queryKeys.jobsRoot });
       void qc.invalidateQueries({ queryKey: queryKeys.overview });
       void qc.invalidateQueries({ queryKey: queryKeys.settings });
+    },
+    onError: (error) => {
+      // A 503 means the key disappeared since Settings was loaded: refresh it so every banner and the sidebar agree.
+      if (isNotConfiguredError(error)) {
+        void qc.invalidateQueries({ queryKey: queryKeys.settings });
+        void qc.invalidateQueries({ queryKey: queryKeys.overview });
+      }
     },
   });
 }

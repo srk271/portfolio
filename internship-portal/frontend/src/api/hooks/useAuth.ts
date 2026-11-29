@@ -24,6 +24,7 @@ export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => apiFetch<void>("/auth/logout", { method: "POST" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.auth }),
+    // Flip the cached status immediately so AuthGate redirects to /login without a stale-status bounce.
+    onSuccess: () => qc.setQueryData<AuthStatus>(queryKeys.auth, { auth_enabled: true, authenticated: false }),
   });
 }

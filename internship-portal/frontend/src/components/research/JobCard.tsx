@@ -1,9 +1,9 @@
 import { Ban, ChevronRight, CircleAlert, RotateCcw, X } from "lucide-react";
 import { Link } from "react-router";
 import { useCancelJob, useJob, useRetryJob } from "@/api/hooks/useResearch";
-import { INPUT_TYPE_LABELS, JOB_ORIGIN_LABELS, JOB_STEP_LABELS } from "@/api/labels";
+import { INPUT_TYPE_LABELS, JOB_ORIGIN_LABELS } from "@/api/labels";
 import type { ResearchJobDetail, ResearchJobSummary } from "@/api/types";
-import { isActiveJob } from "@/lib/constants";
+import { isActiveJob, jobProgressLabel } from "@/lib/constants";
 import { formatCost, pluralize } from "@/lib/format";
 import { ErrorBanner } from "@/components/common/Banners";
 import { errorMessage } from "@/lib/errors";
@@ -101,7 +101,7 @@ export function JobCard({ jobId, initial, onRetried, onDismiss }: JobCardProps) 
       <div className="space-y-1.5">
         <ProgressBar value={job.progress_percent} label={`Progress for ${job.input_text}`} tone={progressTone(job)} animated={job.status === "running"} />
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">{JOB_STEP_LABELS[job.current_step]}</span>
+          <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">{jobProgressLabel(job)}</span>
           <span className="text-zinc-500 tabular-nums dark:text-zinc-400">{Math.round(job.progress_percent)}%</span>
         </div>
         {job.current_message && active && (

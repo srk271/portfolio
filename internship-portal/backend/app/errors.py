@@ -28,7 +28,8 @@ class ApiError(Exception):
 
 
 def not_found(resource: str, id_: Any) -> ApiError:
-    return ApiError(404, "not_found", f"{resource.capitalize()} {id_} not found.", {"resource": resource, "id": id_})
+    label = resource.replace("_", " ").capitalize()  # "research_job" -> "Research job"
+    return ApiError(404, "not_found", f"{label} {id_} not found.", {"resource": resource, "id": id_})
 
 
 def anthropic_not_configured() -> ApiError:

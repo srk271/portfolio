@@ -1,6 +1,7 @@
 import clsx from "clsx";
-import { Radar, X } from "lucide-react";
+import { LogOut, Radar, X } from "lucide-react";
 import { NavLink } from "react-router";
+import { useAuthStatus, useLogout } from "@/api/hooks/useAuth";
 import { useSettings } from "@/api/hooks/useSettings";
 import { NAV_ITEMS } from "./nav";
 
@@ -35,6 +36,24 @@ function ApiStatus() {
       <span>{text}</span>
       {settings.data && <span className="ml-auto tabular-nums">v{settings.data.version}</span>}
     </div>
+  );
+}
+
+/** Only rendered when PORTAL_PASSWORD is set (auth enabled). */
+function SignOutButton() {
+  const auth = useAuthStatus();
+  const logout = useLogout();
+  if (!auth.data?.auth_enabled) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => logout.mutate()}
+      disabled={logout.isPending}
+      className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
+    >
+      <LogOut className="size-3.5" aria-hidden="true" />
+      Sign out
+    </button>
   );
 }
 
@@ -90,6 +109,7 @@ export function SidebarContent({ onNavigate, onClose }: { onNavigate?: () => voi
       </nav>
       <div className="border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
         <ApiStatus />
+        <SignOutButton />
       </div>
     </div>
   );

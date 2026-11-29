@@ -63,7 +63,7 @@ export default function ResearchPage() {
 
   return (
     <div className="space-y-6">
-      {notConfigured && <NotConfiguredBanner hint={settings.data?.anthropic.setup_hint} />}
+      {notConfigured && !isNotConfiguredError(create.error) && <NotConfiguredBanner />}
 
       <Card>
         <CardHeader

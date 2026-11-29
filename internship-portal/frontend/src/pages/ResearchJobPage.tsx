@@ -1,8 +1,8 @@
 import { Ban, CircleAlert, ClipboardList, FileText, Gauge, Layers, ListTree, RotateCcw, ScanSearch, TriangleAlert } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 import { useCancelJob, useJob, useRetryJob } from "@/api/hooks/useResearch";
-import { INPUT_TYPE_LABELS, JOB_ORIGIN_LABELS, JOB_STEP_LABELS } from "@/api/labels";
-import { CLASSIFICATION_METHOD_LABELS, CONFIDENCE_LABELS, isActiveJob, RESEARCH_MODE_LABELS } from "@/lib/constants";
+import { INPUT_TYPE_LABELS, JOB_ORIGIN_LABELS } from "@/api/labels";
+import { CLASSIFICATION_METHOD_LABELS, CONFIDENCE_LABELS, isActiveJob, jobProgressLabel, RESEARCH_MODE_LABELS } from "@/lib/constants";
 import { formatDateTime, pluralize } from "@/lib/format";
 import { errorMessage } from "@/lib/errors";
 import { BackLink, Collapsible, DefinitionList, DetailHeader, RelativeTime } from "@/components/common/Display";
@@ -90,7 +90,7 @@ export default function ResearchJobPage() {
               <Card>
                 <CardBody className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span className="font-medium text-zinc-800 dark:text-zinc-200">{JOB_STEP_LABELS[job.current_step]}</span>
+                    <span className="font-medium text-zinc-800 dark:text-zinc-200">{jobProgressLabel(job)}</span>
                     <span className="text-zinc-500 tabular-nums dark:text-zinc-400">{Math.round(job.progress_percent)}%</span>
                   </div>
                   <ProgressBar

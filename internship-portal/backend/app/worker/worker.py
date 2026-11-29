@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.db import utcnow
 from app.models import ResearchJob
-from app.models.enums import JobStatus
+from app.models.enums import JobStatus, JobStep
 
 log = logging.getLogger("app.worker")
 
@@ -34,7 +34,7 @@ def claim_next_job(session_factory: sessionmaker[Session], worker_id: str) -> in
             res = s.execute(
                 update(ResearchJob)
                 .where(ResearchJob.id == job_id, ResearchJob.status == JobStatus.queued)
-                .values(status=JobStatus.running, worker_id=worker_id[:64],
+                .values(status=JobStatus.running, current_step=JobStep.classify, worker_id=worker_id[:64],
                         started_at=job.started_at or now, heartbeat_at=now,
                         attempts=ResearchJob.attempts + 1, current_message="Starting", updated_at=now)
                 .execution_options(synchronize_session=False))
